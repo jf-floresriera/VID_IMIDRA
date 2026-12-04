@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor de accesiones · Colección de vid de El Encín</title>
+<meta name="description" content="Mapa interactivo de las accesiones de la Colección de Variedades de Vid de El Encín (IMIDRA, Alcalá de Henares).">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="saltar" href="#visor">Saltar al visor</a>
+
+<header class="cab">
+  <div class="cont cab-in">
+    <!-- Espacio para logotipos institucionales: añádelos solo con autorización (ver README) -->
+    <div class="logos" id="logos" aria-hidden="true"></div>
+    <div class="cab-txt">
+      <p class="cab-ent">Colección de Variedades de Vid de El Encín</p>
+      <p class="cab-sub">Finca El Encín · Alcalá de Henares</p>
+    </div>
+  </div>
+</header>
+
+<main id="visor">
+  <section class="cont intro">
+    <h1>Visor de accesiones de la colección de vid</h1>
+    <p class="meta">Última actualización de los datos: <span id="fecha">—</span></p>
+    <p class="entradilla">Localiza en el mapa cada accesión conservada en las parcelas 5 y 15 del polígono 10 de la finca El Encín y consulta su ficha: identificación, datos pasaporte, morfología, microsatélites y documentación histórica.</p>
+    <ul class="cifras" id="cifras" aria-live="polite"><li class="cargando">Cargando accesiones…</li></ul>
+  </section>
+
+  <section class="cont app">
+    <div class="mapa-caja">
+      <div id="mapa" role="application" aria-label="Mapa de las parcelas de la colección"></div>
+      <div class="aviso" id="aviso" hidden></div>
+      <div class="leyenda" id="leyenda"></div>
+    </div>
+
+    <aside class="panel" id="panel">
+      <div class="buscar">
+        <label for="q">Buscar accesión</label>
+        <div class="buscar-fila">
+          <input id="q" type="search" placeholder="Código, nombre o sinonimia" autocomplete="off">
+        </div>
+        <ul id="sugerencias" class="sugerencias" role="listbox" hidden></ul>
+      </div>
+
+      <details class="acordeon" id="filtros">
+        <summary>Filtros y colores del mapa</summary>
+        <div class="rejilla-filtros">
+          <label>Colorear por
+            <select id="colorPor">
+              <option value="_cat">Uso / tipo</option>
+              <option value="Color de la baya">Color de la baya</option>
+              <option value="Fase de caracterización">Fase de caracterización</option>
+              <option value="_parcela">Parcela</option>
+            </select>
+          </label>
+          <label>Parcela
+            <select id="fParcela"><option value="">Todas</option><option value="P5">Parcela 5</option><option value="P15">Parcela 15</option></select>
+          </label>
+          <label>Uso / tipo <select id="fCat"><option value="">Todos</option></select></label>
+          <label>Color de baya <select id="fColor"><option value="">Todos</option></select></label>
+          <label>Fase <select id="fFase"><option value="">Todas</option></select></label>
+          <label>País de procedencia <select id="fPais"><option value="">Todos</option></select></label>
+          <label class="check"><input type="checkbox" id="fImg"> Solo con imagen</label>
+          <label class="check"><input type="checkbox" id="fSSR"> Solo con microsatélites</label>
+        </div>
+        <button type="button" class="btn btn-sec" id="limpiar">Quitar filtros</button>
+      </details>
+
+      <details class="acordeon" id="comparar">
+        <summary>Comparar ortofotos</summary>
+        <div class="acordeon-txt">
+          <label class="check"><input type="checkbox" id="compOn"> Activar cortinilla de comparación</label>
+          <label class="campo">Imagen a la derecha
+            <select id="compDer"></select>
+          </label>
+          <p class="ayuda">A la izquierda se ve el fondo activo (cámbialo en el botón de capas del mapa). Arrastra el control central para comparar.</p>
+        </div>
+      </details>
+
+      <details class="acordeon" id="mapeo">
+        <summary>Mapeo manual de posiciones</summary>
+        <div class="acordeon-txt">
+          <p class="ayuda">Elige una accesión y pincha sobre su cepa en la ortofoto. Los cambios se guardan en este navegador; descárgalos como <code>posiciones.csv</code> y súbelos a la carpeta <code>data/</code> del repositorio para que los vea todo el mundo.</p>
+          <button type="button" class="btn" id="edToggle" aria-pressed="false">Activar mapeo manual</button>
+          <div id="edHerr" hidden>
+            <label class="check"><input type="checkbox" id="edAuto" checked> Pasar a la siguiente al colocar</label>
+            <label class="check"><input type="checkbox" id="edOcultar"> Ocultar las posiciones provisionales</label>
+            <div class="ed-botones">
+              <button type="button" class="btn btn-sec" id="edSig">Siguiente sin posición</button>
+              <button type="button" class="btn btn-sec" id="edDeshacer">Deshacer</button>
+              <button type="button" class="btn btn-sec" id="edDescargar">Descargar CSV</button>
+              <button type="button" class="btn btn-sec" id="edCopiar">Copiar CSV</button>
+              <label class="btn btn-sec archivo">Importar CSV<input type="file" id="edImportar" accept=".csv,text/csv"></label>
+              <button type="button" class="btn btn-sec" id="edBorrar">Borrar mis cambios</button>
+            </div>
+          </div>
+          <p class="ed-cont" id="edContador"></p>
+          <p class="ed-msg" id="edMsg" aria-live="polite"></p>
+        </div>
+      </details>
+
+      <article class="ficha" id="ficha">
+        <div class="vacia">
+          <svg viewBox="0 0 120 90" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M10 80h100"/><path d="M20 80V40M45 80V40M70 80V40M95 80V40" stroke-dasharray="3 4"/><path d="M14 46c12-8 30-8 42 0s30 8 50 0"/></g><circle cx="45" cy="52" r="7" class="punto"/></svg>
+          <p>Pincha una cepa del mapa o busca una accesión para ver su ficha.</p>
+        </div>
+      </article>
+    </aside>
+  </section>
+
+  <section class="cont info">
+    <h2>Información del visor</h2>
+    <details class="acordeon">
+      <summary>¿Cómo se usa?</summary>
+      <div class="acordeon-txt">
+        <p>Acerca el mapa a una parcela y pincha cualquier punto: cada punto es una accesión. La ficha aparece en el panel lateral (debajo del mapa en el móvil). Puedes buscar por código (ESP080-BGVCAM…), nombre principal, nombre local o sinonimia, y filtrar por parcela, uso, color de baya, fase de caracterización o país. En la leyenda puedes pulsar cada categoría para ocultarla o mostrarla.</p>
+        <p><strong>Comparar ortofotos:</strong> activa la cortinilla en el panel y arrastra el círculo rojo; a la izquierda ves el fondo elegido en el botón de capas y a la derecha la imagen del desplegable.</p>
+        <p><strong>Mapeo manual:</strong> activa el modo, elige una accesión y pincha sobre su cepa en la ortofoto. Los cambios se guardan en tu navegador; descárgalos como CSV para incorporarlos al repositorio.</p>
+        <p>Cada accesión tiene un enlace propio que puedes copiar desde su ficha.</p>
+      </div>
+    </details>
+    <details class="acordeon">
+      <summary>Organización de la colección en campo</summary>
+      <div class="acordeon-txt">
+        <p><strong>Parcela 5 (polígono 10):</strong> uva de mesa y variedades extranjeras.<br><strong>Parcela 15 (polígono 10):</strong> uva de vino, portainjertos, vides silvestres y variedades comerciales.</p>
+        <p id="notaPos">Las accesiones sin coordenadas de campo se muestran repartidas dentro de la parcela que les corresponde por su uso, agrupadas por tipo.</p>
+      </div>
+    </details>
+    <details class="acordeon">
+      <summary>Fuentes de datos</summary>
+      <div class="acordeon-txt">
+        <ul>
+          <li>Fichas públicas de la <a href="https://www.comunidad.madrid/investigacion-agraria/coleccion-variedades-vid" target="_blank" rel="noopener">Colección de Variedades de Vid de El Encín</a> (IMIDRA). En las accesiones «sin caracterizar» o «en curso» la información no está validada.</li>
+          <li>Linderos de parcela: Dirección General del Catastro, servicio INSPIRE (refs. 28005A01000005 y 28005A01000015).</li>
+          <li>Ortofoto: PNOA © Instituto Geográfico Nacional (CC BY 4.0).</li>
+        </ul>
+      </div>
+    </details>
+    <details class="acordeon">
+      <summary>¿Dónde está la finca?</summary>
+      <div class="acordeon-txt"><p>Finca El Encín, Autovía A-2, km 38,2, Alcalá de Henares (Madrid).</p></div>
+    </details>
+  </section>
+</main>
+
+<footer class="pie">
+  <div class="cont pie-in">
+    <p class="pie-tit">Visor de la Colección de Variedades de Vid de El Encín</p>
+    <p>Herramienta de investigación elaborada a partir de los datos públicos del IMIDRA. No es un servicio oficial de la Comunidad de Madrid.</p>
+  </div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,568 @@
+/* Visor de la Colección de Variedades de Vid de El Encín (IMIDRA)
+ * Lee data/accesiones.json (generado con tools/preparar_datos.py),
+ * data/parcelas.geojson y, si existe, data/capas.json (capas de dron / satélite).
+ */
+{
+  // ------------------------------------------------------------ utilidades
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const fmt = (n) => n.toLocaleString("es-ES");
+  const urlsDe = (v) => String(v || "").split("|").map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s));
+
+  // ------------------------------------------------------------ paletas
+  const PALETAS = {
+    _cat: {
+      "Uva de vino": "#d10002", "Uva de mesa": "#e6a700", "Mesa y vino": "#cc0098",
+      "Portainjerto": "#666632", "Silvestre": "#336601", "Híbrido productor directo": "#9900cc",
+      "Otras Vitis spp.": "#567383",
+    },
+    "Color de la baya": {
+      "Blanco": "#e6dc8c", "Negro": "#2b1b33", "Rojo": "#c0392b", "Rosado": "#f19bb0",
+      "Gris": "#9a9a9a", "Negro-rojo": "#6d1a2a", "": "#c8c8c8",
+    },
+    "Fase de caracterización": { "caracterizada": "#018373", "en curso": "#e6a700", "sin caracterizar": "#999999" },
+    _parcela: { "P5": "#155db3", "P15": "#018373" },
+  };
+  const EXTRA = ["#155db3", "#018373", "#560100", "#6734ff", "#016666", "#cc0098", "#666632", "#666666"];
+  const colorDe = (campo, valor) => {
+    const p = PALETAS[campo] || (PALETAS[campo] = {});
+    if (!(valor in p)) p[valor] = EXTRA[Object.keys(p).length % EXTRA.length];
+    return p[valor];
+  };
+  const etiqueta = (campo, v) => (campo === "_parcela" ? "Parcela " + v.slice(1) : v || "Sin dato");
+
+  // ------------------------------------------------------------ estado
+  let REG = [];             // registros
+  let COLS = [];            // columnas originales
+  let ESP_COLS = [];
+  let FECHA = "";        // columnas de teledetección
+  let colorPor = "_cat";
+  const ocultos = new Set(); // valores ocultados desde la leyenda
+  let seleccionado = null;
+
+  // ------------------------------------------------------------ mapa
+  const mapa = L.map("mapa", { preferCanvas: true, maxZoom: 22, zoomControl: true });
+  const ortofoto = L.tileLayer.wms("https://www.ign.es/wms-inspire/pnoa-ma?", {
+    layers: "OI.OrthoimageCoverage", format: "image/jpeg", maxZoom: 22,
+    attribution: 'Ortofoto <a href="https://pnoa.ign.es/">PNOA</a> © IGN',
+  });
+  const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 22, maxNativeZoom: 19, attribution: "© OpenStreetMap",
+  });
+  const esri = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 22, maxNativeZoom: 19, attribution: "Imagen satélite © Esri, Maxar, Earthstar Geographics",
+  });
+  const sinFondo = L.layerGroup();
+  const catastro = L.tileLayer.wms("https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx?", {
+    layers: "Catastro", format: "image/png", transparent: true, maxZoom: 22, attribution: "© Catastro",
+  });
+  ortofoto.addTo(mapa);
+  const capaAcc = L.layerGroup().addTo(mapa);
+  const marcaSel = L.circleMarker([0, 0], { radius: 12, color: "#000", weight: 3, fill: false, interactive: false });
+  const control = L.control.layers(
+    { "Ortofoto PNOA (IGN)": ortofoto, "Satélite (Esri)": esri, "OpenStreetMap": osm, "Sin fondo": sinFondo },
+    { "Accesiones": capaAcc, "Catastro (linderos)": catastro },
+    { collapsed: true }
+  ).addTo(mapa);
+  L.control.scale({ imperial: false }).addTo(mapa);
+  mapa.setView([40.5257, -3.2922], 17);
+
+  const radio = () => { const z = mapa.getZoom(); return z >= 21 ? 9 : z >= 20 ? 7 : z >= 19 ? 5 : z >= 18 ? 3.5 : 2.5; };
+  mapa.on("zoomend", () => { const r = radio(); REG.forEach((r0) => r0.m.setRadius(r)); });
+
+  // ------------------------------------------------------------ carga
+  async function cargarJSON(url, alProgreso) {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(url + " → " + resp.status);
+    if (!resp.body || !alProgreso) return resp.json();
+    const lector = resp.body.getReader(); const trozos = []; let n = 0;
+    for (;;) { const { done, value } = await lector.read(); if (done) break; trozos.push(value); n += value.length; alProgreso(n); }
+    const todo = new Uint8Array(n); let o = 0; for (const t of trozos) { todo.set(t, o); o += t.length; }
+    return JSON.parse(new TextDecoder().decode(todo));
+  }
+
+  async function iniciar() {
+    const [datos, parcelas] = await Promise.all([
+      cargarJSON("data/accesiones.json", (n) => { $("#cifras").innerHTML = `<li class="cargando">Cargando accesiones… ${(n / 1e6).toFixed(1)} MB</li>`; }),
+      cargarJSON("data/parcelas.geojson"),
+    ]);
+    FECHA = datos.fecha || ""; COLS = datos.columnas; ESP_COLS = datos.espectral_cols || [];
+    const nC = COLS.length;
+    REG = datos.filas.map((f) => {
+      const r = {}; COLS.forEach((c, i) => (r[c] = f[i] || ""));
+      datos.meta.forEach((m, i) => (r[m] = f[nC + i]));
+      r._esp = f[nC + datos.meta.length] || [];
+      r._cod = r["Nº Accesión"];
+      r._nombre = r["Nombre principal [Identificación]"] || r["Nombre local [Identificación]"] || r._cod;
+      r._busca = norm([r._cod, r["Nombre principal [Identificación]"], r["Nombre local [Identificación]"], r["Sinonimias"]].join(" "));
+      r._ssr = !!r["MD27"];
+      return r;
+    });
+
+    // parcelas
+    const capaParc = L.geoJSON(parcelas, {
+      style: () => ({ color: "#d10002", weight: 3, fillOpacity: 0.03, dashArray: "8 5" }),
+      onEachFeature: (f, l) => l.bindTooltip(`<b>${esc(f.properties.nombre)}</b><br>${esc(f.properties.contenido)}<br>${fmt(Math.round(f.properties.superficie_m2 / 100) / 100)} ha · Ref. ${esc(f.properties.refcat)}`, { sticky: true, className: "tt" }),
+    }).addTo(mapa);
+    capaParc.bringToBack();
+    control.addOverlay(capaParc, "Parcelas de la colección");
+    mapa.fitBounds(capaParc.getBounds(), { padding: [20, 20] });
+
+    // marcadores
+    const r0 = radio();
+    for (const r of REG) {
+      r.m = L.circleMarker([+r._lat, +r._lon], { radius: r0, weight: 1, color: "#fff", fillOpacity: r._real ? 0.95 : 0.85 });
+      r.m.bindTooltip(() => `${esc(r._nombre)} · ${esc(r._cod)}`, { className: "tt", direction: "top" });
+      r.m.on("click", (e) => { L.DomEvent.stopPropagation(e); seleccionar(r, false); });
+    }
+
+    await cargarPosicionesCSV();
+    aplicarEdicionesLocales();
+    rellenarFiltros(); colorear(); aplicarFiltros(); cifras(); avisoPosiciones();
+    await capasExtra();
+    iniciarComparacion(); iniciarEdicion();
+    desdeHash();
+  }
+
+  // ------------------------------------------------------------ capas de teledetección (opcional)
+  async function capasExtra() {
+    let lista = [];
+    try { lista = await cargarJSON("data/capas.json"); } catch { return; }
+    for (const c of lista || []) {
+      let capa = null;
+      const op = { opacity: c.opacidad ?? 1, maxZoom: 24, attribution: c.atribucion || "" };
+      if (c.tipo === "xyz") capa = L.tileLayer(c.url, op);
+      else if (c.tipo === "wms") capa = L.tileLayer.wms(c.url, { ...op, layers: c.capas, format: c.formato || "image/png", transparent: true });
+      else if (c.tipo === "imagen" && c.bounds) capa = L.imageOverlay(c.url, c.bounds, op);
+      if (!capa) continue;
+      if (c.comparar && c.tipo !== "imagen") ORTOS.push({ id: "extra" + ORTOS.length, nombre: c.nombre || "Capa", crear: () => (c.tipo === "xyz" ? L.tileLayer(c.url, { ...op, opacity: 1, pane: "comparar" }) : L.tileLayer.wms(c.url, { ...op, opacity: 1, pane: "comparar", layers: c.capas, format: c.formato || "image/jpeg" })) });
+      control.addOverlay(capa, c.nombre || "Capa");
+      if (c.visible) capa.addTo(mapa);
+    }
+  }
+
+  // ------------------------------------------------------------ cifras y aviso
+  function cifras() {
+    const n = (f) => REG.filter(f).length;
+    $("#cifras").innerHTML = [
+      [fmt(REG.length), "accesiones"],
+      [fmt(n((r) => r._parcela === "P5")), "parcela 5"],
+      [fmt(n((r) => r._parcela === "P15")), "parcela 15"],
+      [fmt(n((r) => r["Fase de caracterización"] === "caracterizada")), "caracterizadas"],
+    ].map(([v, t]) => `<li><b>${v}</b>${t}</li>`).join("");
+    if (FECHA) $("#fecha").textContent = FECHA;
+  }
+  function avisoPosiciones() {
+    const prov = REG.filter((r) => !r._real).length;
+    const a = $("#aviso");
+    if (!prov) { a.hidden = true; return; }
+    a.hidden = false;
+    a.innerHTML = `<button type="button" aria-label="Cerrar aviso">×</button><b>Posiciones provisionales.</b> ${fmt(prov)} accesiones aún no tienen su posición real: se muestran repartidas dentro de la parcela que les corresponde por su uso. Puedes situarlas con el <b>mapeo manual</b> del panel o subiendo <code>data/posiciones.csv</code>.`;
+    a.querySelector("button").onclick = () => (a.hidden = true);
+  }
+
+  // ------------------------------------------------------------ filtros
+  const FILTROS = { fParcela: "_parcela", fCat: "_cat", fColor: "Color de la baya", fFase: "Fase de caracterización", fPais: "Pais de procedencia [Identificación]" };
+  function rellenarFiltros() {
+    for (const [id, campo] of Object.entries(FILTROS)) {
+      if (id === "fParcela") continue;
+      const cuenta = {}; REG.forEach((r) => { const v = r[campo] || ""; cuenta[v] = (cuenta[v] || 0) + 1; });
+      const sel = $("#" + id);
+      Object.entries(cuenta).sort((a, b) => b[1] - a[1]).forEach(([v, n]) => {
+        const o = document.createElement("option"); o.value = v === "" ? "__vacio" : v; o.textContent = `${v || "Sin dato"} (${fmt(n)})`; sel.appendChild(o);
+      });
+    }
+    Object.keys(FILTROS).concat(["fImg", "fSSR"]).forEach((id) => $("#" + id).addEventListener("change", aplicarFiltros));
+    $("#colorPor").addEventListener("change", (e) => { colorPor = e.target.value; ocultos.clear(); colorear(); aplicarFiltros(); });
+    $("#limpiar").addEventListener("click", () => {
+      Object.keys(FILTROS).forEach((id) => ($("#" + id).value = "")); $("#fImg").checked = $("#fSSR").checked = false; ocultos.clear(); aplicarFiltros();
+    });
+  }
+  function pasa(r, ignorarProv) {
+    if (!ignorarProv && $("#edOcultar")?.checked && !r._real) return false;
+    for (const [id, campo] of Object.entries(FILTROS)) {
+      const v = $("#" + id).value; if (!v) continue;
+      if ((v === "__vacio" ? "" : v) !== (r[campo] || "")) return false;
+    }
+    if ($("#fImg").checked && !r["Imagen"]) return false;
+    if ($("#fSSR").checked && !r._ssr) return false;
+    return true;
+  }
+  function aplicarFiltros() {
+    const cuenta = {};
+    let vis = 0;
+    for (const r of REG) {
+      const ok = pasa(r);
+      const v = r[colorPor] || "";
+      if (ok) cuenta[v] = (cuenta[v] || 0) + 1;
+      const ver = ok && !ocultos.has(v);
+      if (ver) { vis++; if (!capaAcc.hasLayer(r.m)) capaAcc.addLayer(r.m); }
+      else if (capaAcc.hasLayer(r.m)) capaAcc.removeLayer(r.m);
+    }
+    if (seleccionado) { if (capaAcc.hasLayer(seleccionado.m)) marcaSel.addTo(mapa); else marcaSel.remove(); }
+    leyenda(cuenta, vis);
+  }
+  function colorear() { for (const r of REG) r.m.setStyle({ fillColor: colorDe(colorPor, r[colorPor] || "") }); }
+  function leyenda(cuenta, vis) {
+    const titulo = $("#colorPor").selectedOptions[0].textContent;
+    const filas = Object.entries(cuenta).sort((a, b) => b[1] - a[1]).map(([v, n]) =>
+      `<button type="button" data-v="${esc(v)}" aria-pressed="${!ocultos.has(v)}"><i style="background:${colorDe(colorPor, v)}"></i>${esc(etiqueta(colorPor, v))}<small>${fmt(n)}</small></button>`).join("");
+    const el = $("#leyenda");
+    el.innerHTML = `<h3>${esc(titulo)} · ${fmt(vis)} visibles</h3>${filas || '<span class="nada">Ninguna accesión con estos filtros</span>'}`;
+    el.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      const v = b.dataset.v; ocultos.has(v) ? ocultos.delete(v) : ocultos.add(v); aplicarFiltros();
+    }));
+  }
+
+  // ------------------------------------------------------------ buscador
+  const q = $("#q"), sug = $("#sugerencias");
+  let resultados = [], activo = -1;
+  q.addEventListener("input", () => {
+    const t = norm(q.value.trim());
+    if (t.length < 2) { sug.hidden = true; return; }
+    const partes = t.split(/\s+/);
+    resultados = REG.filter((r) => partes.every((p) => r._busca.includes(p))).slice(0, 40);
+    activo = -1;
+    sug.innerHTML = resultados.length
+      ? resultados.map((r, i) => `<li role="option" data-i="${i}">${esc(r._nombre)}<small>${esc(r._cod)} · ${esc(r._cat)} · Parcela ${esc(r._parcela.slice(1))}</small></li>`).join("")
+      : '<li class="nada">Sin resultados</li>';
+    sug.hidden = false;
+  });
+  sug.addEventListener("click", (e) => { const li = e.target.closest("li[data-i]"); if (li) elegir(+li.dataset.i); });
+  q.addEventListener("keydown", (e) => {
+    if (sug.hidden || !resultados.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); activo = (activo + (e.key === "ArrowDown" ? 1 : -1) + resultados.length) % resultados.length;
+      sug.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", i === activo));
+      sug.children[activo]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") { e.preventDefault(); elegir(Math.max(activo, 0)); }
+    else if (e.key === "Escape") sug.hidden = true;
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".buscar")) sug.hidden = true; });
+  function elegir(i) { const r = resultados[i]; if (!r) return; sug.hidden = true; q.value = r._nombre; seleccionar(r, true); }
+
+  // ------------------------------------------------------------ selección y ficha
+  function seleccionar(r, volar) {
+    seleccionado = r;
+    marcaSel.setLatLng(r.m.getLatLng()).addTo(mapa);
+    if (volar) mapa.flyTo(r.m.getLatLng(), Math.max(mapa.getZoom(), 20), { duration: 0.8 });
+    if (location.hash.slice(1) !== r._cod) history.replaceState(null, "", "#" + r._cod);
+    ficha(r);
+    if (window.matchMedia("(max-width:900px)").matches) $("#ficha").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function desdeHash() {
+    const cod = decodeURIComponent(location.hash.slice(1)).toUpperCase();
+    const r = cod && REG.find((x) => x._cod === cod);
+    if (r && r !== seleccionado) seleccionar(r, true);
+  }
+  window.addEventListener("hashchange", desdeHash);
+
+  const GRUPOS = {
+    resumen: [
+      ["Identificación", ["Nombre principal [Identificación]", "Nombre local [Identificación]", "Especie", "Color de la baya", "Utilización", "Pais de procedencia [Identificación]", "Fecha de adquisición"]],
+      ["Datos pasaporte", ["Recolector (Institución)", "Recolector (Responsable)", "Origen de la recolecta", "Región", "Provincia", "Localidad"]],
+      ["Caracterización", ["Fase de caracterización", "Comentarios el nombre local [Caracterización]", "Citada por García de los Salmones en 1914", "Apirenia", "Año de caracterización"]],
+      ["Sinonimias", ["Sinonimias"]],
+    ],
+  };
+  const SSR = ["MD27", "VMD5", "ZAG62", "VMD7", "VVS2", "ZAG79"];
+  const DOCS = ["Morfología 1914", "Morfología 1956", "Documentación fotográfica 1956", "Documentación fotográfica 1984", "Documentación fotográfica 2000"];
+  const limpiaEtq = (c) => c.replace(/\s*\[[^\]]*\]$/, "");
+
+  function dl(pares) {
+    const h = pares.filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+    return h ? `<dl class="campos">${h}</dl>` : "";
+  }
+  function tabResumen(r) {
+    const h = GRUPOS.resumen.map(([g, cs]) => {
+      const pares = cs.map((c) => [limpiaEtq(c), r[c]]).filter(([, v]) => v);
+      return pares.length ? `<dl class="campos"><div class="grupo">${esc(g)}</div>${pares.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+    }).join("");
+    return h || '<p class="nada">Sin datos.</p>';
+  }
+  function tabMorfologia(r) {
+    const i0 = COLS.indexOf("Morfología actualizada"), i1 = COLS.indexOf("Baya - peso de una baya");
+    const cs = COLS.slice(i0, i1 + 1).filter((c) => !/^(Nombre local|Comentarios|Nombre principal) /.test(c));
+    let grupo = "", out = "";
+    for (const c of cs) {
+      if (!r[c]) continue;
+      const [org, desc] = c.includes(" - ") ? c.split(" - ") : ["General", c];
+      if (org !== grupo) { grupo = org; out += `<div class="grupo">${esc(org)}</div>`; }
+      out += `<dt>${esc(desc)}</dt><dd>${esc(r[c])}</dd>`;
+    }
+    return out ? `<dl class="campos">${out}</dl>` : '<p class="nada">Esta accesión aún no tiene descriptores morfológicos publicados.</p>';
+  }
+  function tabSSR(r) {
+    if (!r._ssr) return '<p class="nada">Sin perfil de microsatélites publicado.</p>';
+    return `<table class="ssr"><thead><tr><th>Locus</th><th>Alelos (pb)</th></tr></thead><tbody>${SSR.map((c) => `<tr><td>${esc(c)}</td><td>${esc(r[c] || "—")}</td></tr>`).join("")}</tbody></table>`;
+  }
+  function tabDocs(r) {
+    const items = DOCS.flatMap((c) => urlsDe(r[c]).map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(c)}</a></li>`));
+    urlsDe(r["Imagen"]).forEach((u, i) => items.push(`<li><a href="${esc(u)}" target="_blank" rel="noopener">Imagen ${i + 1}</a></li>`));
+    return items.length ? `<ul class="docs">${items.join("")}</ul>` : '<p class="nada">Sin documentación digitalizada.</p>';
+  }
+  function tabTele(r) {
+    if (ESP_COLS.length && r._esp.some((v) => v !== "" && v != null)) return dl(ESP_COLS.map((c, i) => [c, r._esp[i]]));
+    return `<p class="nada">No hay datos espectrales cargados para esta accesión.</p>
+      <p class="nota">Para añadirlos, crea <code>data/espectral.csv</code> con una fila por accesión (<code>codigo;NDVI;NDRE;…</code>) y vuelve a ejecutar <code>tools/preparar_datos.py</code>. Los ortomosaicos de dron o satélite se añaden como capas en <code>data/capas.json</code>.</p>`;
+  }
+  const TABS = [["resumen", "Resumen", tabResumen], ["morf", "Morfología", tabMorfologia], ["ssr", "Microsatélites", tabSSR], ["docs", "Documentación", tabDocs], ["tele", "Teledetección", tabTele]];
+  let tabActiva = "resumen";
+
+  function ficha(r) {
+    const chip = (campo, v) => `<span class="chip"><i style="background:${colorDe(campo, v)}"></i>${esc(etiqueta(campo, v))}</span>`;
+    const ubic = r._manual ? "Mapeada a mano" + (r._campo ? " · " + esc(r._campo) : "") : r._campo ? esc(r._campo) : r._real ? "Posición GPS" : "Posición provisional";
+    const img = urlsDe(r["Imagen"])[0];
+    const el = $("#ficha");
+    el.innerHTML = `
+      <div class="cod">${esc(r._cod)}</div>
+      <h2>${esc(r._nombre)}</h2>
+      <div class="chips">${chip("_cat", r._cat)}${chip("_parcela", r._parcela)}${r["Color de la baya"] ? chip("Color de la baya", r["Color de la baya"]) : ""}${chip("Fase de caracterización", r["Fase de caracterización"])}<span class="chip">${ubic}</span></div>
+      ${img ? `<figure class="foto"><img alt="Imagen de ${esc(r._nombre)}" loading="lazy" src="${esc(img)}"><figcaption>Imagen de la ficha del IMIDRA</figcaption></figure>` : ""}
+      ${editando ? cajaEdicion(r) : ""}
+      <div class="tabs" role="tablist">${TABS.map(([id, t]) => `<button type="button" role="tab" data-t="${id}" aria-selected="${id === tabActiva}">${t}</button>`).join("")}</div>
+      <div id="tabCuerpo" class="tab-cuerpo" role="tabpanel"></div>
+      <div class="acciones">
+        <a class="btn" href="${esc(r["Enlace a la ficha"])}" target="_blank" rel="noopener">Ficha IMIDRA</a>
+        <button type="button" class="btn btn-sec" id="centrar">Centrar en el mapa</button>
+        <button type="button" class="btn btn-sec" id="copiar">Copiar enlace</button>
+      </div>
+      <p class="nota">Fuente: fichas públicas de la Colección de Variedades de Vid de El Encín (IMIDRA). En accesiones «sin caracterizar» o «en curso» la información no está validada.</p>`;
+    const imgEl = el.querySelector(".foto img");
+    if (imgEl) imgEl.onerror = () => imgEl.closest("figure").remove();
+    const pintar = () => {
+      el.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.t === tabActiva));
+      el.querySelector("#tabCuerpo").innerHTML = TABS.find((t) => t[0] === tabActiva)[2](r);
+    };
+    el.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => { tabActiva = b.dataset.t; pintar(); }));
+    el.querySelector("#centrar").onclick = () => mapa.flyTo(r.m.getLatLng(), 21, { duration: 0.6 });
+    el.querySelector("#copiar").onclick = async (e) => {
+      try { await navigator.clipboard.writeText(location.href.split("#")[0] + "#" + r._cod); e.target.textContent = "Enlace copiado"; }
+      catch { e.target.textContent = "No se pudo copiar"; }
+    };
+    pintar();
+    if (editando) enlazarCajaEdicion(r);
+  }
+
+  // ================================================================ comparación de ortofotos
+  // Cortinilla: a la izquierda la capa base activa; a la derecha la imagen elegida.
+  mapa.createPane("comparar").style.zIndex = 250;
+  const ORTOS = [
+    { id: "esri", nombre: "Satélite (Esri World Imagery)", crear: () => L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
+    { id: "pnoa", nombre: "Ortofoto PNOA máxima actualidad (IGN)", crear: () => L.tileLayer.wms("https://www.ign.es/wms-inspire/pnoa-ma?", { pane: "comparar", layers: "OI.OrthoimageCoverage", format: "image/jpeg", maxZoom: 22 }) },
+    ...["pnoa10_2016", "pnoa10_2013", "pnoa10_2009"].map((n) => ({ id: n, nombre: "PNOA 10 cm Madrid " + n.slice(-4) + " (IGN, si cubre)", crear: () => L.tileLayer.wms("https://www.ign.es/wms/pnoa-historico?", { pane: "comparar", layers: n, format: "image/jpeg", maxZoom: 22 }) })),
+    ...[2024, 2023, 2022, 2021, 2020, 2017, 2014, 2011, 2009].map((y) => ({ id: "pnoa" + y, nombre: "PNOA " + y + " (IGN)", crear: () => L.tileLayer.wms("https://www.ign.es/wms/pnoa-historico?", { pane: "comparar", layers: "PNOA" + y, format: "image/jpeg", maxZoom: 22 }) })),
+    { id: "osm", nombre: "OpenStreetMap", crear: () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
+  ];
+  let capaDer = null, xCort = 0.5;
+  const cort = document.createElement("div");
+  cort.className = "cortinilla"; cort.hidden = true;
+  cort.innerHTML = '<div class="cort-linea"></div><button type="button" class="cort-mango" aria-label="Arrastra para comparar">◀ ▶</button><span class="cort-etq izq"></span><span class="cort-etq der"></span>';
+  function recortar() {
+    const pane = mapa.getPane("comparar");
+    if (!capaDer) { pane.style.clip = ""; return; }
+    const t = mapa.getSize();
+    const nw = mapa.containerPointToLayerPoint([0, 0]), se = mapa.containerPointToLayerPoint(t);
+    const x = mapa.containerPointToLayerPoint([t.x * xCort, 0]).x;
+    pane.style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
+    cort.style.left = (xCort * 100) + "%";
+  }
+  function nombreBase() {
+    for (const [n, c] of [["Ortofoto PNOA", ortofoto], ["Satélite Esri", esri], ["OpenStreetMap", osm]]) if (mapa.hasLayer(c)) return n;
+    return "Sin fondo";
+  }
+  function iniciarComparacion() {
+    $(".mapa-caja").appendChild(cort);
+    L.DomEvent.disableClickPropagation(cort);
+    const sel = $("#compDer");
+    sel.innerHTML = ORTOS.map((o) => `<option value="${esc(o.id)}">${esc(o.nombre)}</option>`).join("");
+    const activar = () => {
+      if (capaDer) { mapa.removeLayer(capaDer); capaDer = null; }
+      if ($("#compOn").checked) {
+        const o = ORTOS.find((x) => x.id === sel.value);
+        capaDer = o.crear().addTo(mapa);
+        cort.hidden = false;
+        cort.querySelector(".izq").textContent = "◀ " + nombreBase();
+        cort.querySelector(".der").textContent = o.nombre.replace(/ \(.*\)$/, "") + " ▶";
+      } else cort.hidden = true;
+      recortar();
+    };
+    $("#compOn").addEventListener("change", activar);
+    sel.addEventListener("change", activar);
+    mapa.on("move zoom zoomend resize viewreset baselayerchange", () => { recortar(); if (capaDer) cort.querySelector(".izq").textContent = "◀ " + nombreBase(); });
+    let arrastrando = false;
+    const mover = (ev) => {
+      if (!arrastrando) return;
+      const r = $(".mapa-caja").getBoundingClientRect();
+      xCort = Math.min(0.98, Math.max(0.02, (ev.clientX - r.left) / r.width));
+      recortar();
+    };
+    const mango = cort.querySelector(".cort-mango");
+    mango.addEventListener("pointerdown", (ev) => { arrastrando = true; mango.setPointerCapture(ev.pointerId); mapa.dragging.disable(); });
+    mango.addEventListener("pointermove", mover);
+    mango.addEventListener("pointerup", () => { arrastrando = false; mapa.dragging.enable(); });
+    mango.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { xCort = Math.min(0.98, Math.max(0.02, xCort + (ev.key === "ArrowLeft" ? -0.05 : 0.05))); recortar(); ev.preventDefault(); }
+    });
+  }
+
+  // ================================================================ posiciones: CSV del repositorio
+  function parseCSV(txt) {
+    txt = txt.replace(/^﻿/, "");
+    const lineas = txt.split(/\r?\n/).filter((l) => l.trim());
+    if (!lineas.length) return [];
+    const sep = (lineas[0].match(/;/g) || []).length >= (lineas[0].match(/,/g) || []).length ? ";" : ",";
+    const cab = lineas[0].split(sep).map((c) => c.trim().toLowerCase());
+    return lineas.slice(1).map((l) => { const v = l.split(sep); const o = {}; cab.forEach((c, i) => (o[c] = (v[i] || "").trim())); return o; });
+  }
+  const numero = (v) => { const n = parseFloat(String(v || "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
+  function aplicarFila(r, p, manual) {
+    const lat = numero(p.lat), lon = numero(p.lon);
+    if (lat !== null && lon !== null && Math.abs(lat - 40.5257) < 0.05 && Math.abs(lon + 3.2922) < 0.05) {
+      r._lat = lat; r._lon = lon; r._real = 1; r.m.setLatLng([lat, lon]);
+    }
+    r._fila = p.fila || ""; r._cepa = p.cepa || "";
+    r._campo = [r._fila && "Fila " + r._fila, r._cepa && "Cepa " + r._cepa].filter(Boolean).join(" · ");
+    const num = String(p.parcela || "").replace(/\D/g, "");
+    if (num) r._parcela = "P" + parseInt(num, 10);
+    if (manual) { r._manual = 1; r.m.setStyle({ color: "#000", weight: 2 }); }
+  }
+  let POS_REPO = 0;
+  async function cargarPosicionesCSV() {
+    try {
+      const resp = await fetch("data/posiciones.csv", { cache: "no-cache" });
+      if (!resp.ok) return;
+      const idx = new Map(REG.map((r) => [r._cod, r]));
+      for (const p of parseCSV(await resp.text())) {
+        const r = idx.get((p.codigo || "").toUpperCase());
+        if (r && (p.lat || p.fila || p.cepa)) { aplicarFila(r, p, false); POS_REPO++; }
+      }
+    } catch { /* sin archivo de posiciones */ }
+  }
+
+  // ================================================================ mapeo manual
+  const CLAVE = "visorVidEncin.posiciones.v1";
+  let EDIC = {};       // codigo -> {lat, lon, fila, cepa, parcela, t}
+  let HIST = [];       // pila para deshacer: {cod, antes}
+  let editando = false;
+  const guardarLocal = () => { try { localStorage.setItem(CLAVE, JSON.stringify(EDIC)); } catch { /* navegador sin almacenamiento */ } };
+  function aplicarEdicionesLocales() {
+    try { EDIC = JSON.parse(localStorage.getItem(CLAVE) || "{}") || {}; } catch { EDIC = {}; }
+    const idx = new Map(REG.map((r) => [r._cod, r]));
+    for (const [cod, p] of Object.entries(EDIC)) { const r = idx.get(cod); if (r) aplicarFila(r, p, true); }
+  }
+  const ORDEN = () => REG.slice().sort((a, b) => (a._parcela + a._cat + a._cod).localeCompare(b._parcela + b._cat + b._cod));
+  function contadorEdicion() {
+    const n = Object.keys(EDIC).length;
+    const real = REG.filter((r) => r._real).length;
+    $("#edContador").textContent = `${fmt(n)} accesiones mapeadas a mano en este navegador · ${fmt(real)} de ${fmt(REG.length)} con posición real`;
+  }
+  function registrar(r, cambios) {
+    HIST.push({ cod: r._cod, antes: EDIC[r._cod] ? { ...EDIC[r._cod] } : null, lat: r._lat, lon: r._lon, real: r._real, manual: r._manual, campo: r._campo, fila: r._fila, cepa: r._cepa });
+    const base = EDIC[r._cod] || { lat: r._real ? r._lat : "", lon: r._real ? r._lon : "", fila: r._fila || "", cepa: r._cepa || "", parcela: r._parcela.slice(1) };
+    EDIC[r._cod] = { ...base, ...cambios, t: new Date().toISOString() };
+    aplicarFila(r, EDIC[r._cod], true);
+    guardarLocal(); contadorEdicion(); avisoPosiciones();
+    if ($("#edOcultar")?.checked) aplicarFiltros();
+  }
+  function colocar(r, latlng) {
+    registrar(r, { lat: +latlng.lat.toFixed(7), lon: +latlng.lng.toFixed(7) });
+    marcaSel.setLatLng(latlng);
+    if ($("#edAuto").checked) siguiente(); else ficha(r);
+  }
+  function siguiente() {
+    const lista = ORDEN().filter((r) => pasa(r, true));
+    const i = seleccionado ? lista.indexOf(seleccionado) : -1;
+    const sig = lista.slice(i + 1).concat(lista.slice(0, i + 1)).find((r) => !r._real);
+    if (sig) seleccionar(sig, true);
+    else $("#edMsg").textContent = "No quedan accesiones sin posición con los filtros actuales.";
+  }
+  function deshacer() {
+    const h = HIST.pop(); if (!h) return;
+    const r = REG.find((x) => x._cod === h.cod);
+    if (h.antes) EDIC[h.cod] = h.antes; else delete EDIC[h.cod];
+    Object.assign(r, { _lat: h.lat, _lon: h.lon, _real: h.real, _manual: h.manual, _campo: h.campo, _fila: h.fila, _cepa: h.cepa });
+    r.m.setLatLng([h.lat, h.lon]);
+    if (!h.manual) r.m.setStyle({ color: "#fff", weight: 1 });
+    guardarLocal(); contadorEdicion(); avisoPosiciones(); seleccionar(r, false);
+  }
+  function csvPosiciones() {
+    const q = (v) => { v = String(v ?? ""); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const filas = [["codigo", "nombre", "parcela", "fila", "cepa", "lat", "lon", "origen"].join(";")];
+    for (const r of ORDEN()) {
+      const origen = r._manual ? "manual" : r._real ? "repositorio" : "";
+      filas.push([r._cod, r._nombre, r._parcela.slice(1), r._fila || "", r._cepa || "", r._real ? r._lat : "", r._real ? r._lon : "", origen].map(q).join(";"));
+    }
+    return "﻿" + filas.join("\n") + "\n";
+  }
+  function cajaEdicion(r) {
+    return `<div class="caja-ed">
+      <p class="ed-tit">Mapeo manual</p>
+      <p class="ed-txt">Pincha en el mapa (sobre la cepa en la ortofoto) para colocar <b>${esc(r._nombre)}</b>.</p>
+      <div class="ed-campos">
+        <label>Fila <input id="edFila" inputmode="numeric" value="${esc(r._fila || "")}"></label>
+        <label>Cepa <input id="edCepa" inputmode="numeric" value="${esc(r._cepa || "")}"></label>
+        <label>Parcela <select id="edParc"><option value="5">5</option><option value="15">15</option></select></label>
+      </div>
+    </div>`;
+  }
+  function enlazarCajaEdicion(r) {
+    $("#edParc").value = r._parcela.slice(1);
+    const guardarCampos = () => registrar(r, { fila: $("#edFila").value.trim(), cepa: $("#edCepa").value.trim(), parcela: $("#edParc").value });
+    ["#edFila", "#edCepa", "#edParc"].forEach((s) => $(s).addEventListener("change", guardarCampos));
+  }
+  function iniciarEdicion() {
+    contadorEdicion();
+    const boton = $("#edToggle");
+    boton.addEventListener("click", () => {
+      editando = !editando;
+      boton.textContent = editando ? "Terminar mapeo" : "Activar mapeo manual";
+      boton.setAttribute("aria-pressed", editando);
+      $(".mapa-caja").classList.toggle("editando", editando);
+      $("#edHerr").hidden = !editando;
+      if (editando && mapa.getZoom() < 20) mapa.setZoom(20);
+      if (seleccionado) ficha(seleccionado);
+    });
+    mapa.on("click", (e) => {
+      if (!editando) return;
+      if (!seleccionado) { $("#edMsg").textContent = "Primero elige una accesión (búscala o pulsa «Siguiente sin posición»)."; return; }
+      colocar(seleccionado, e.latlng);
+    });
+    $("#edSig").addEventListener("click", siguiente);
+    $("#edOcultar").addEventListener("change", aplicarFiltros);
+    $("#edDeshacer").addEventListener("click", deshacer);
+    $("#edDescargar").addEventListener("click", () => {
+      try {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([csvPosiciones()], { type: "text/csv;charset=utf-8" }));
+        a.download = "posiciones.csv"; document.body.appendChild(a); a.click(); a.remove();
+        $("#edMsg").textContent = "Descargado posiciones.csv. Súbelo a la carpeta data/ del repositorio.";
+      } catch { $("#edMsg").textContent = "Este navegador no permite descargar aquí: usa «Copiar CSV»."; }
+    });
+    $("#edCopiar").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(csvPosiciones()); $("#edMsg").textContent = "CSV copiado. Pégalo en data/posiciones.csv del repositorio."; }
+      catch { $("#edMsg").textContent = "No se pudo copiar al portapapeles."; }
+    });
+    $("#edImportar").addEventListener("change", async (ev) => {
+      const f = ev.target.files[0]; if (!f) return;
+      const idx = new Map(REG.map((r) => [r._cod, r])); let n = 0;
+      for (const p of parseCSV(await f.text())) {
+        const r = idx.get((p.codigo || "").toUpperCase());
+        if (r && (p.lat || p.fila || p.cepa)) { EDIC[r._cod] = { lat: p.lat, lon: p.lon, fila: p.fila, cepa: p.cepa, parcela: p.parcela, t: new Date().toISOString() }; aplicarFila(r, EDIC[r._cod], true); n++; }
+      }
+      guardarLocal(); contadorEdicion(); avisoPosiciones(); ev.target.value = "";
+      $("#edMsg").textContent = `${fmt(n)} posiciones importadas.`;
+    });
+    let confirmar = false;
+    $("#edBorrar").addEventListener("click", (ev) => {
+      if (!confirmar) { confirmar = true; ev.target.textContent = "Pulsa otra vez para confirmar"; setTimeout(() => { confirmar = false; ev.target.textContent = "Borrar mis cambios"; }, 4000); return; }
+      EDIC = {}; HIST = []; guardarLocal(); location.reload();
+    });
+  }
+
+  iniciar().catch((err) => {
+    console.error(err);
+    $("#cifras").innerHTML = "<li>No se pudieron cargar los datos. Si abriste el archivo con doble clic, sírvelo con un servidor (ver README).</li>";
+  });
+}

@@ -1,0 +1,46 @@
+[
+  {
+    "nombre": "Ortofoto Comunidad de Madrid 2023 (25 cm)",
+    "tipo": "xyz",
+    "url": "teselas/ortofoto_cm_2023/{z}/{x}/{y}.png",
+    "comparar": true,
+    "opacidad": 1,
+    "visible": false,
+    "atribucion": "Ortofoto 2023 © Comunidad de Madrid (IDEM, CC BY 4.0)"
+  },
+  {
+    "nombre": "Ortomosaico dron (ejemplo XYZ)",
+    "tipo": "xyz",
+    "url": "teselas/dron_2026/{z}/{x}/{y}.png",
+    "opacidad": 1,
+    "visible": false,
+    "atribucion": "Vuelo dron IMIDRA",
+    "comparar": true
+  },
+  {
+    "nombre": "NDVI dron (ejemplo imagen georreferenciada)",
+    "tipo": "imagen",
+    "url": "capas/ndvi_2026.png",
+    "bounds": [
+      [
+        40.5233,
+        -3.2968
+      ],
+      [
+        40.5282,
+        -3.2879
+      ]
+    ],
+    "opacidad": 0.7,
+    "visible": false
+  },
+  {
+    "nombre": "Servicio WMS (ejemplo)",
+    "tipo": "wms",
+    "url": "https://servidor.ejemplo/wms?",
+    "capas": "nombre_capa",
+    "opacidad": 0.8,
+    "visible": false,
+    "comparar": true
+  }
+]
