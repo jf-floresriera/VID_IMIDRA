@@ -12,7 +12,7 @@ Disponer de un **mapa interactivo de la Colección de Variedades de Vid de El En
 | Accesiones en el mapa | 3.517 puntos, coloreables por uso/tipo, color de baya, fase de caracterización o parcela |
 | Ficha de cada accesión | Pestañas de Resumen (identificación, pasaporte, caracterización y sinonimias), Morfología, Microsatélites, Documentación y Teledetección, con enlace a la ficha oficial del IMIDRA |
 | Búsqueda y filtros | Por código, nombre principal, nombre local o sinonimia; filtros por parcela, uso, color de baya, fase, país, imagen y microsatélites |
-| Comparación de imágenes | Cortinilla para comparar dos ortofotos: PNOA 2009–2024, PNOA 10 cm de Madrid (2009, 2013 y 2016), satélite e imágenes propias como vuelos de dron |
+| Comparación de imágenes | Cortinilla para comparar dos imágenes (PNOA máxima actualidad, PNOA anual 2006–2024, satélite e imágenes propias como vuelos de dron), con los metadatos de cada una en el punto consultado: vuelo, fotograma, pasada, fecha, resolución, sensor y enlace al fotograma original, además del historial de vuelos fotogramétricos sobre la finca desde 1952 |
 | Mapeo manual | Permite colocar cada accesión sobre la ortofoto con un clic, anotar fila y cepa y exportar el resultado a CSV |
 | Enlace por accesión | Cada accesión tiene una dirección propia, por ejemplo `…/VID_IMIDRA/#ESP080-BGVCAM0806` |
 

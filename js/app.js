@@ -136,7 +136,9 @@
       else if (c.tipo === "wms") capa = L.tileLayer.wms(c.url, { ...op, layers: c.capas, format: c.formato || "image/png", transparent: true });
       else if (c.tipo === "imagen" && c.bounds) capa = L.imageOverlay(c.url, c.bounds, op);
       if (!capa) continue;
-      if (c.comparar && c.tipo !== "imagen") ORTOS.push({ id: "extra" + ORTOS.length, nombre: c.nombre || "Capa", crear: () => (c.tipo === "xyz" ? L.tileLayer(c.url, { ...op, opacity: 1, pane: "comparar" }) : L.tileLayer.wms(c.url, { ...op, opacity: 1, pane: "comparar", layers: c.capas, format: c.formato || "image/jpeg" })) });
+      const metaExtra = { Fuente: c.atribucion || c.nombre || "Capa propia" };
+      for (const [k, v] of Object.entries(c.metadatos || {})) metaExtra[k] = v;
+      if (c.comparar && c.tipo !== "imagen") ORTOS.push({ id: "extra" + ORTOS.length, nombre: c.nombre || "Capa", meta: metaExtra, crear: () => (c.tipo === "xyz" ? L.tileLayer(c.url, { ...op, opacity: 1, pane: "comparar" }) : L.tileLayer.wms(c.url, { ...op, opacity: 1, pane: "comparar", layers: c.capas, format: c.formato || "image/jpeg" })) });
       control.addOverlay(capa, c.nombre || "Capa");
       if (c.visible) capa.addTo(mapa);
     }
@@ -150,7 +152,9 @@
       [fmt(n((r) => r._parcela === "P5")), "parcela 5"],
       [fmt(n((r) => r._parcela === "P15")), "parcela 15"],
       [fmt(n((r) => r["Fase de caracterización"] === "caracterizada")), "caracterizadas"],
-    ].map(([v, t]) => `<li><b>${v}</b>${t}</li>`).join("");
+    ].map(([v, t]) => `<li><b>${v}</b>${t}</li>`).join("") +
+      `<li><button type="button" id="verFotos"><b>${fmt(n((r) => r["Imagen"]))}</b>con foto · ver</button></li>`;
+    $("#verFotos").onclick = () => { $("#fImg").checked = true; $("#filtros").open = true; aplicarFiltros(); $("#mapa").scrollIntoView({ behavior: "smooth", block: "center" }); };
     if (FECHA) $("#fecha").textContent = FECHA;
   }
   function avisoPosiciones() {
@@ -252,8 +256,10 @@
     if (window.matchMedia("(max-width:900px)").matches) $("#ficha").scrollIntoView({ behavior: "smooth", block: "start" });
   }
   function desdeHash() {
-    const cod = decodeURIComponent(location.hash.slice(1)).toUpperCase();
-    const r = cod && REG.find((x) => x._cod === cod);
+    const cod = decodeURIComponent(location.hash.slice(1)).toUpperCase().trim();
+    let r = cod && REG.find((x) => x._cod === cod);
+    const num = cod.match(/(\d+)\s*$/);
+    if (!r && num && /BGVCAM|^\d+$/.test(cod)) r = REG.find((x) => x._cod === "ESP080-BGVCAM" + num[1].padStart(4, "0"));
     if (r && r !== seleccionado) seleccionar(r, true);
   }
   window.addEventListener("hashchange", desdeHash);
@@ -348,12 +354,95 @@
   // ================================================================ comparación de ortofotos
   // Cortinilla: a la izquierda la capa base activa; a la derecha la imagen elegida.
   mapa.createPane("comparar").style.zIndex = 250;
+  // Metadatos de cada imagen: parte fija + consulta en el punto (servicios del IGN y Esri).
+  const PNOA_PLAT = "Avión con cámara fotogramétrica digital (vuelo PNOA). El modelo de cámara de cada vuelo figura en los certificados de calibración del lote en pnoa.ign.es";
+  const SENSORES = { WV01: "WorldView-1", WV02: "WorldView-2", WV03: "WorldView-3", WV04: "WorldView-4", GE01: "GeoEye-1", QB02: "QuickBird-2", IK01: "IKONOS", PNEO: "Pléiades Neo", PHR: "Pléiades" };
+  // Consulta GetFeatureInfo (texto plano de MapServer) y devuelve todas las capas con todos sus atributos.
+  async function infoWMS(url, capa, ll, n = 1) {
+    const d = 0.0002;
+    const q = `${url}service=WMS&version=1.1.1&request=GetFeatureInfo&layers=${capa}&query_layers=${capa}&srs=EPSG:4326&bbox=${ll.lng - d},${ll.lat - d},${ll.lng + d},${ll.lat + d}&width=11&height=11&x=5&y=5&info_format=text/plain&feature_count=${n}`;
+    try {
+      const t = await (await fetch(q)).text();
+      const bloques = [];
+      for (const parte of t.split(/^Layer '/m).slice(1)) {
+        const capaN = parte.slice(0, parte.indexOf("'"));
+        for (const f of parte.split(/Feature \d+:/).slice(1)) {
+          const o = {}; for (const m of f.matchAll(/^\s*([\wáéíóúñ]+)\s*=\s*'([\s\S]*?)'\s*$/gim)) o[m[1]] = m[2].trim();
+          if (Object.keys(o).length) bloques.push({ capa: capaN, o });
+        }
+      }
+      return { bloques, q, ok: true };
+    } catch { return { bloques: [], q, ok: false }; }
+  }
+  const ETQ = { FECHA: "Fecha", RESOLUCION: "Resolución (m)", Fecha: "Fecha", Res: "Resolución (m)", cod_vuelo: "Código de vuelo", nom_vuelo: "Nombre del vuelo",
+    tipo: "Tipo de vuelo", descripcion: "Descripción del vuelo", "año": "Año", cod_fotograma_d: "Fotograma", pasada: "Pasada", fecha_fotograma: "Fecha del fotograma",
+    nom_fichero: "Archivo del fotograma", id_copia_digital: "Id. copia digital", ruta_ftp: "Descarga del fotograma original" };
+  const etq = (k) => ETQ[k] || k;
+  const pnoaConsulta = (url, capa, anioFijo) => async (ll) => {
+    const r = {}, todos = [];
+    const a = await infoWMS(url, capa, ll);
+    if (!a.ok) r["Fecha de captura"] = "No se pudo consultar (abre el enlace)";
+    const o = (a.bloques[0] || {}).o || {};
+    const fecha = o.FECHA || o.Fecha, res = o.RESOLUCION || o.Res;
+    if (fecha) r["Fecha de captura"] = fecha;
+    if (res) r["Resolución"] = `${String(res).replace(".", ",")} m/píxel (ortofoto)`;
+    a.bloques.forEach((b) => todos.push(["Servicio de ortofoto · " + b.capa, b.o]));
+    const anio = anioFijo || (String(fecha || "").match(/\d{4}/) || [])[0];
+    let enlaceF = "";
+    if (anio) {
+      const f = await infoWMS("https://wms-fototeca.idee.es/fototeca?", "vuelo_pnoa_" + anio, ll);
+      enlaceF = f.q;
+      for (const b of f.bloques) {
+        todos.push(["Fototeca CNIG · " + b.capa, b.o]);
+        if (b.o.fecha_fotograma) r["Fecha de captura"] = `${b.o.fecha_fotograma} (fotograma)` + (fecha && !anioFijo ? ` · mosaico ${fecha}` : "");
+        if (b.o.nom_vuelo) r["Vuelo"] = `${b.o.nom_vuelo} (${b.o.cod_vuelo || ""})`;
+        if (b.o.cod_fotograma_d) r["Fotograma · pasada"] = `${b.o.cod_fotograma_d} · pasada ${b.o.pasada || "—"}`;
+        if (b.o.descripcion) r["Descripción del vuelo"] = b.o.descripcion;
+        if (b.o.ruta_ftp) r["Fotograma original"] = b.o.ruta_ftp;
+      }
+    }
+    r.todos = todos; r.enlace = a.q; r.enlaceF = enlaceF;
+    return r;
+  };
+  async function historialVuelos(ll) {
+    const h = await infoWMS("https://wms-fototeca.idee.es/fototeca?", "infoVuelos", ll, 100);
+    const v = h.bloques.map((b) => b.o).sort((x, y) => String(y["año"] || "").localeCompare(String(x["año"] || "")));
+    return { v, q: h.q, ok: h.ok };
+  }
+  async function esriConsulta(ll) {
+    const q = `https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify?geometry=${ll.lng},${ll.lat}&geometryType=esriGeometryPoint&sr=4326&layers=top&tolerance=1&mapExtent=${ll.lng - 0.01},${ll.lat - 0.01},${ll.lng + 0.01},${ll.lat + 0.01}&imageDisplay=400,400,96&returnGeometry=false&f=json`;
+    try {
+      const j = await (await fetch(q)).json();
+      const a = (j.results || []).map((x) => x.attributes).find((x) => x && x["RESOLUTION (M)"] && x["RESOLUTION (M)"] !== "Null") || {};
+      const fecha = String(a["DATE (YYYYMMDD)"] || "");
+      const sens = a.DESCRIPTION || "";
+      const todosE = (j.results || []).map((x) => ["Esri · " + (x.layerName || "capa"), Object.fromEntries(Object.entries(x.attributes || {}).filter(([k, v]) => v !== "Null" && k !== "Shape"))]);
+      return {
+        todos: todosE,
+        "Plataforma / sensor": `Satélite ${SENSORES[sens] || sens || ""} (${a.SOURCE || "—"}, producto ${a.SOURCE_INFO || "—"})`,
+        "Fecha de captura": /^\d{8}$/.test(fecha) ? `${fecha.slice(6)}/${fecha.slice(4, 6)}/${fecha.slice(0, 4)}` : "—",
+        "Resolución": a["RESOLUTION (M)"] ? `${String(a["RESOLUTION (M)"]).replace(".", ",")} m/píxel` : "—",
+        "Precisión posicional": a["ACCURACY (M)"] ? `± ${String(a["ACCURACY (M)"]).replace(".", ",")} m (no usar para mapear cepas)` : "—",
+        enlace: q,
+      };
+    } catch { return { "Fecha de captura": "No se pudo consultar", enlace: q }; }
+  }
   const ORTOS = [
-    { id: "esri", nombre: "Satélite (Esri World Imagery)", crear: () => L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
-    { id: "pnoa", nombre: "Ortofoto PNOA máxima actualidad (IGN)", crear: () => L.tileLayer.wms("https://www.ign.es/wms-inspire/pnoa-ma?", { pane: "comparar", layers: "OI.OrthoimageCoverage", format: "image/jpeg", maxZoom: 22 }) },
-    ...["pnoa10_2016", "pnoa10_2013", "pnoa10_2009"].map((n) => ({ id: n, nombre: "PNOA 10 cm Madrid " + n.slice(-4) + " (IGN, si cubre)", crear: () => L.tileLayer.wms("https://www.ign.es/wms/pnoa-historico?", { pane: "comparar", layers: n, format: "image/jpeg", maxZoom: 22 }) })),
-    ...[2024, 2023, 2022, 2021, 2020, 2017, 2014, 2011, 2009].map((y) => ({ id: "pnoa" + y, nombre: "PNOA " + y + " (IGN)", crear: () => L.tileLayer.wms("https://www.ign.es/wms/pnoa-historico?", { pane: "comparar", layers: "PNOA" + y, format: "image/jpeg", maxZoom: 22 }) })),
-    { id: "osm", nombre: "OpenStreetMap", crear: () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
+    { id: "pnoa", nombre: "Ortofoto PNOA máxima actualidad (IGN)",
+      meta: { Fuente: "IGN–CNIG · Plan Nacional de Ortofotografía Aérea", "Plataforma / sensor": PNOA_PLAT, Licencia: "CC BY 4.0 · PNOA © IGN" },
+      consulta: pnoaConsulta("https://www.ign.es/wms-inspire/pnoa-ma?", "OI.MosaicElement"),
+      crear: () => L.tileLayer.wms("https://www.ign.es/wms-inspire/pnoa-ma?", { pane: "comparar", layers: "OI.OrthoimageCoverage", format: "image/jpeg", maxZoom: 22 }) },
+    { id: "esri", nombre: "Satélite (Esri World Imagery)",
+      meta: { Fuente: "Esri World Imagery", Licencia: "Uso según condiciones de Esri; citar © Esri y proveedor" },
+      consulta: esriConsulta,
+      crear: () => L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
+    ...[2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2014, 2011, 2009, 2006].map((y) => ({ id: "pnoa" + y, nombre: "PNOA " + y + " (IGN)",
+      meta: { Fuente: "IGN–CNIG · PNOA anual " + y, "Plataforma / sensor": PNOA_PLAT, Licencia: "CC BY 4.0 · PNOA © IGN" },
+      consulta: pnoaConsulta("https://www.ign.es/wms/pnoa-historico?", "PNOA" + y, String(y)),
+      crear: () => L.tileLayer.wms("https://www.ign.es/wms/pnoa-historico?", { pane: "comparar", layers: "PNOA" + y, format: "image/jpeg", maxZoom: 22 }) })),
+    { id: "osm", nombre: "OpenStreetMap",
+      meta: { Fuente: "OpenStreetMap (cartografía colaborativa)", "Plataforma / sensor": "No es una imagen: mapa dibujado por voluntarios", Licencia: "ODbL · © OpenStreetMap" },
+      crear: () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { pane: "comparar", maxZoom: 22, maxNativeZoom: 19 }) },
   ];
   let capaDer = null, xCort = 0.5;
   const cort = document.createElement("div");
@@ -368,10 +457,54 @@
     pane.style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
     cort.style.left = (xCort * 100) + "%";
   }
-  function nombreBase() {
-    for (const [n, c] of [["Ortofoto PNOA", ortofoto], ["Satélite Esri", esri], ["OpenStreetMap", osm]]) if (mapa.hasLayer(c)) return n;
-    return "Sin fondo";
+  function idBase() {
+    for (const [id, c] of [["pnoa", ortofoto], ["esri", esri], ["osm", osm]]) if (mapa.hasLayer(c)) return id;
+    return "";
   }
+  function nombreBase() {
+    const o = ORTOS.find((x) => x.id === idBase());
+    return o ? o.nombre.replace(/ \(.*\)$/, "") : "Sin fondo";
+  }
+  // Tabla de metadatos: izquierda (fondo) y derecha (imagen comparada), consultados en el centro del mapa.
+  let turnoInfo = 0;
+  async function pintarInfo() {
+    const caja = $("#compInfo");
+    if (!caja || !$("#comparar").open) return;
+    const izq = ORTOS.find((x) => x.id === idBase());
+    const der = capaDer ? ORTOS.find((x) => x.id === $("#compDer").value) : null;
+    const lados = [["Izquierda (fondo)", izq], ["Derecha", der]].filter(([, o]) => o);
+    if (!lados.length) { caja.innerHTML = '<p class="ayuda">Elige un fondo de imagen en el botón de capas.</p>'; return; }
+    const centro = mapa.getCenter(), turno = ++turnoInfo;
+    const datos = lados.map(([lado, o]) => ({ lado, o, v: { Imagen: o.nombre, ...o.meta } }));
+    let hist = null;
+    const enl = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
+    const valor = (k, v) => /^https?:\/\//.test(String(v)) ? enl(v, /fotograma|ruta_ftp/i.test(k) ? "Descargar (GeoTIFF original)" : "Abrir") : esc(v);
+    const dibujar = () => {
+      const filas = ["Imagen", "Fuente", "Plataforma / sensor", "Vuelo", "Fecha de captura", "Fotograma · pasada", "Resolución", "Precisión posicional", "Descripción del vuelo", "Fotograma original", "Licencia"];
+      const extra = [...new Set(datos.flatMap((d) => Object.keys(d.v)))].filter((k) => !filas.includes(k) && !["enlace", "enlaceF", "todos"].includes(k));
+      caja.innerHTML = `<p class="ayuda">Datos de la imagen en el centro del mapa (${centro.lat.toFixed(5)}, ${centro.lng.toFixed(5)}). Mueve el mapa para consultar otro punto.</p>` +
+        datos.map((d) => `<table class="meta"><caption>${esc(d.lado)}</caption><tbody>${filas.concat(extra).filter((k) => d.v[k]).map((k) => `<tr><th>${esc(k)}</th><td>${valor(k, d.v[k])}</td></tr>`).join("")}</tbody></table>` +
+          (d.v.todos && d.v.todos.length ? `<details class="meta-todo"><summary>Todos los datos del servicio (${d.v.todos.reduce((n, [, o]) => n + Object.keys(o).length, 0)} campos)</summary>${d.v.todos.map(([t, o]) => `<table class="meta"><caption>${esc(t)}</caption><tbody>${Object.entries(o).map(([k, v]) => `<tr><th>${esc(etq(k))}</th><td>${valor(k, v)}</td></tr>`).join("")}</tbody></table>`).join("")}</details>` : "") +
+          `<p class="meta-enl">${d.v.enlace ? enl(d.v.enlace, "Respuesta del servicio de imagen") : ""}${d.v.enlaceF ? " · " + enl(d.v.enlaceF, "Respuesta de la fototeca") : ""}</p>`).join("") +
+        `<details class="meta-todo" ${hist && hist.v.length ? "" : ""}><summary>Todos los vuelos fotogramétricos sobre este punto${hist ? ` (${hist.v.length})` : " (consultando…)"}</summary>` +
+        (hist ? (hist.v.length ? `<table class="meta vuelos"><thead><tr><th>Año</th><th>Vuelo</th><th>Tipo</th><th>Descripción</th></tr></thead><tbody>${hist.v.map((x) => `<tr><td>${esc(x["año"] || "")}</td><td>${esc(x.nom_vuelo || "")}<br><small>${esc(x.cod_vuelo || "")}</small></td><td>${esc(x.tipo || "")}</td><td>${esc(x.descripcion || "")}</td></tr>`).join("")}</tbody></table>` : `<p class="ayuda">No se pudo consultar la fototeca desde el navegador. ${enl(hist.q, "Abrir la consulta")}</p>`) : "") +
+        `<p class="ayuda">Fuente: Fototeca digital del CNIG (infoVuelos).</p></details>` +
+        `<p class="ayuda">El modelo de cámara de cada vuelo PNOA no se publica en estos servicios; figura en los certificados de calibración de cada lote en ${enl("https://pnoa.ign.es/pnoa-imagen/productos-disponibles", "pnoa.ign.es")}.</p>`;
+    };
+    historialVuelos(centro).then((h) => { if (turno === turnoInfo) { hist = h; dibujar(); } });
+    dibujar();
+    await Promise.all(datos.map(async (d) => { if (d.o.consulta) { d.v["Fecha de captura"] = "consultando…"; dibujar(); Object.assign(d.v, await d.o.consulta(centro)); } }));
+    if (turno !== turnoInfo) return;
+    dibujar();
+    const fecha = (d) => d && d.v["Fecha de captura"] && !/consult|—|No se pudo/.test(d.v["Fecha de captura"]) ? " · " + d.v["Fecha de captura"].split(" (")[0] : "";
+    const dI = datos.find((d) => d.o === izq), dD = datos.find((d) => d.o === der);
+    if (capaDer) {
+      cort.querySelector(".izq").textContent = "◀ " + nombreBase() + fecha(dI);
+      cort.querySelector(".der").textContent = der.nombre.replace(/ \(.*\)$/, "") + fecha(dD) + " ▶";
+    }
+  }
+  let tInfo = null;
+  const pedirInfo = () => { clearTimeout(tInfo); tInfo = setTimeout(pintarInfo, 700); };
   function iniciarComparacion() {
     $(".mapa-caja").appendChild(cort);
     L.DomEvent.disableClickPropagation(cort);
@@ -386,11 +519,13 @@
         cort.querySelector(".izq").textContent = "◀ " + nombreBase();
         cort.querySelector(".der").textContent = o.nombre.replace(/ \(.*\)$/, "") + " ▶";
       } else cort.hidden = true;
-      recortar();
+      recortar(); pedirInfo();
     };
     $("#compOn").addEventListener("change", activar);
     sel.addEventListener("change", activar);
     mapa.on("move zoom zoomend resize viewreset baselayerchange", () => { recortar(); if (capaDer) cort.querySelector(".izq").textContent = "◀ " + nombreBase(); });
+    mapa.on("moveend baselayerchange", pedirInfo);
+    $("#comparar").addEventListener("toggle", pedirInfo);
     let arrastrando = false;
     const mover = (ev) => {
       if (!arrastrando) return;

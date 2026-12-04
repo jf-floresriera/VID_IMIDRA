@@ -1,7 +1,7 @@
 # Propuesta de trabajo: visor georreferenciado de la Colección de Vid de El Encín
 
 **Para:** Dr. Gregorio Muñoz Organero, Colección de Variedades de Vid de El Encín (IMIDRA)
-**Autor:** jf-floresriera
+**Autor:** Jesús Enrique Flores-Riera
 **Fecha:** diciembre de 2026
 **Visor:** https://jf-floresriera.github.io/VID_IMIDRA/
 **Repositorio:** https://github.com/jf-floresriera/VID_IMIDRA

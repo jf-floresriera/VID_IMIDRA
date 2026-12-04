@@ -41,8 +41,7 @@ Quedo a su disposición para presentarle el visor cuando le resulte conveniente.
 
 Reciba un cordial saludo,
 
-______________________________
-Nombre y apellidos
+Jesús Enrique Flores-Riera
 Correo electrónico · Teléfono
 
 ---

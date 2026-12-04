@@ -30,7 +30,8 @@ Hay tres vías, de menor a mayor esfuerzo:
 
 **Objetivo:** disponer de imágenes donde cada cepa sea identificable.
 
-- [x] Ortofoto PNOA 2023/2024 (25 cm) recortada a la finca.
+- [x] Ortofoto PNOA máxima actualidad (25 cm) recortada a la finca. En las parcelas procede del vuelo PNOA_2024_CLM_N (julio de 2024).
+- [x] Metadatos de vuelo en el visor: fotograma, pasada, fecha e historial de vuelos sobre la finca (Fototeca del CNIG).
 - [ ] Ortofoto PNOA en falso color infrarrojo (25 cm) de la misma fecha.
 - [ ] Serie histórica PNOA (2009–2024) para ver la evolución de la colección.
 - [ ] **Vuelos de dron (1–3 cm/píxel)** del proyecto Agricultura 6.0, si existen sobre las parcelas 5 y 15. Ver [03 · Solicitud de datos](03_solicitud_datos_agricultura_6_0.md).
