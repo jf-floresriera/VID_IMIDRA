@@ -64,7 +64,7 @@
     { "Ortofoto PNOA (IGN)": ortofoto, "Satélite (Esri)": esri, "OpenStreetMap": osm, "Sin fondo": sinFondo },
     { "Accesiones": capaAcc, "Catastro (linderos)": catastro },
     { collapsed: true }
-  ).addTo(mapa);
+  );
   L.control.scale({ imperial: false }).addTo(mapa);
   mapa.setView([40.5257, -3.2922], 17);
 
@@ -107,6 +107,7 @@
     }).addTo(mapa);
     capaParc.bringToBack();
     control.addOverlay(capaParc, "Parcelas de la colección");
+    SUPER.push({ id: "parcelas", nombre: "Parcelas 5 y 15", capa: capaParc, activa: true });
     mapa.fitBounds(capaParc.getBounds(), { padding: [20, 20] });
     try {
       const bloques = await cargarJSON("data/bloques_vid.geojson");
@@ -114,6 +115,7 @@
         style: () => ({ color: "#ffffff", weight: 2, fill: false, dashArray: "2 4", interactive: false }),
       });
       control.addOverlay(capaBloq, "Bloques de viña detectados");
+      SUPER.push({ id: "bloques", nombre: "Bloques de viña", capa: capaBloq, activa: false });
     } catch { /* sin bloques */ }
 
     // marcadores
@@ -128,6 +130,7 @@
     aplicarEdicionesLocales();
     rellenarFiltros(); colorear(); aplicarFiltros(); cifras(); avisoPosiciones();
     await capasExtra();
+    construirBarra();
     iniciarComparacion(); iniciarEdicion();
     desdeHash();
   }
@@ -147,8 +150,56 @@
       for (const [k, v] of Object.entries(c.metadatos || {})) metaExtra[k] = v;
       if (c.comparar && c.tipo !== "imagen") ORTOS.push({ id: "extra" + ORTOS.length, nombre: c.nombre || "Capa", meta: metaExtra, crear: () => (c.tipo === "xyz" ? L.tileLayer(c.url, { ...op, opacity: 1, pane: "comparar" }) : L.tileLayer.wms(c.url, { ...op, opacity: 1, pane: "comparar", layers: c.capas, format: c.formato || "image/jpeg" })) });
       control.addOverlay(capa, c.nombre || "Capa");
-      if (c.visible) capa.addTo(mapa);
+      if (c.grupo === "fondo") FONDOS.splice(FONDOS.length - 3, 0, { id: "f" + FONDOS.length, nombre: c.nombre_corto || c.nombre, capas: [ortofoto, capa], defecto: !!c.visible });
+      else SUPER.push({ id: "c" + SUPER.length, nombre: c.nombre_corto || c.nombre, capa, activa: !!c.visible, leyenda: c.leyenda, opacidad: c.opacidad ?? 1 });
     }
+  }
+
+  // ------------------------------------------------------------ barra visible de imágenes y capas
+  const FONDOS = [
+    { id: "ign", nombre: "PNOA actual (IGN)", capas: [ortofoto] },
+    { id: "esri", nombre: "Satélite", capas: [esri] },
+    { id: "osm", nombre: "Mapa", capas: [osm] },
+  ];
+  const SUPER = [{ id: "catastro", nombre: "Catastro", capa: catastro, activa: false }];
+  let fondoActual = null, opacidadCapas = 0.85;
+  const LEYENDAS = {
+    ndvi: { titulo: "NDVI", min: "-0,1", max: "0,6", grad: "linear-gradient(90deg,#a50026,#f46d43,#fee08b,#d9ef8b,#66bd63,#006837)", nota: "rojo: suelo / poco vigor · verde: vigor alto" },
+    relieve: { titulo: "Relieve (sombreado)", min: "", max: "", grad: "linear-gradient(90deg,#000,#fff)", nota: "luz desde el noroeste" },
+  };
+  function elegirFondo(f) {
+    for (const x of FONDOS) for (const c of x.capas) if (!f.capas.includes(c) && mapa.hasLayer(c)) mapa.removeLayer(c);
+    f.capas.forEach((c) => { if (!mapa.hasLayer(c)) c.addTo(mapa); c.bringToBack && c.bringToBack(); });
+    f.capas.slice(1).forEach((c) => c.bringToFront && c.bringToFront());
+    fondoActual = f;
+    document.querySelectorAll("#barraFondos button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.id === f.id));
+    mapa.fire("baselayerchange");
+  }
+  function pintarLeyendaCapas() {
+    const activas = SUPER.filter((x) => x.activa && x.leyenda && LEYENDAS[x.leyenda]);
+    $("#leyendaCapas").innerHTML = [...new Set(activas.map((x) => x.leyenda))].map((k) => {
+      const l = LEYENDAS[k];
+      return `<div class="ley-capa"><b>${esc(l.titulo)}</b><span class="ley-barra" style="background:${l.grad}"></span><span class="ley-ext"><span>${esc(l.min)}</span><span>${esc(l.max)}</span></span><small>${esc(l.nota)}</small></div>`;
+    }).join("");
+  }
+  function construirBarra() {
+    const bf = $("#barraFondos"), bc = $("#barraCapasExtra");
+    bf.innerHTML = FONDOS.map((f) => `<button type="button" class="chip-btn" data-id="${esc(f.id)}" aria-pressed="false">${esc(f.nombre)}</button>`).join("");
+    bc.innerHTML = SUPER.map((x) => `<button type="button" class="chip-btn capa" data-id="${esc(x.id)}" aria-pressed="${x.activa}">${esc(x.nombre)}</button>`).join("");
+    bf.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => elegirFondo(FONDOS.find((f) => f.id === b.dataset.id))));
+    bc.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      const x = SUPER.find((y) => y.id === b.dataset.id);
+      x.activa = !x.activa; b.setAttribute("aria-pressed", x.activa);
+      if (x.activa) { x.capa.addTo(mapa); if (x.capa.setOpacity && x.leyenda) x.capa.setOpacity(opacidadCapas); } else mapa.removeLayer(x.capa);
+      pintarLeyendaCapas();
+    }));
+    $("#opacidadCapas").addEventListener("input", (e) => {
+      opacidadCapas = +e.target.value / 100;
+      SUPER.forEach((x) => { if (x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas); });
+    });
+    SUPER.forEach((x) => { if (x.activa && !mapa.hasLayer(x.capa)) x.capa.addTo(mapa); if (!x.activa && mapa.hasLayer(x.capa)) mapa.removeLayer(x.capa); if (x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas); });
+    elegirFondo(FONDOS.find((f) => f.defecto) || FONDOS[0]);
+    pintarLeyendaCapas();
   }
 
   // ------------------------------------------------------------ cifras y aviso
@@ -469,6 +520,7 @@
     return "";
   }
   function nombreBase() {
+    if (fondoActual) return fondoActual.nombre;
     const o = ORTOS.find((x) => x.id === idBase());
     return o ? o.nombre.replace(/ \(.*\)$/, "") : "Sin fondo";
   }

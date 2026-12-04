@@ -40,6 +40,7 @@ def main(entrada, salida, zmin=15, zmax=19):
     with rasterio.open(entrada) as src:
         b = transform_bounds(src.crs, "EPSG:3857", *src.bounds)
         datos = src.read([1, 2, 3])
+        alfa_src = src.read(4) if src.count >= 4 else None     # transparencia propia (capas coloreadas)
         for z in range(zmin, zmax + 1):
             x0, y0 = merc_a_tesela(b[0], b[3], z)
             x1, y1 = merc_a_tesela(b[2], b[1], z)
@@ -50,7 +51,7 @@ def main(entrada, salida, zmin=15, zmax=19):
                     t = from_bounds(*tesela_a_merc(x, y, z), 256, 256)
                     reproject(datos, destino, src_transform=src.transform, src_crs=src.crs, dst_transform=t,
                               dst_crs="EPSG:3857", resampling=Resampling.bilinear)
-                    reproject(np.full((1,) + datos.shape[1:], 255, np.uint8), alfa, src_transform=src.transform,
+                    reproject(alfa_src[None] if alfa_src is not None else np.full((1,) + datos.shape[1:], 255, np.uint8), alfa, src_transform=src.transform,
                               src_crs=src.crs, dst_transform=t, dst_crs="EPSG:3857", resampling=Resampling.nearest)
                     if alfa.max() == 0:
                         continue

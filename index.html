@@ -33,6 +33,13 @@
     <ul class="cifras" id="cifras" aria-live="polite"><li class="cargando">Cargando accesiones…</li></ul>
   </section>
 
+  <section class="cont barra-capas" aria-label="Imágenes y capas del mapa">
+    <div class="bc-grupo"><span class="bc-tit">Imagen de fondo</span><div id="barraFondos" class="bc-chips"></div></div>
+    <div class="bc-grupo"><span class="bc-tit">Capas</span><div id="barraCapasExtra" class="bc-chips"></div>
+      <label class="bc-op">Opacidad <input type="range" id="opacidadCapas" min="20" max="100" value="85"></label></div>
+    <div id="leyendaCapas" class="bc-leyendas"></div>
+  </section>
+
   <section class="cont app">
     <div class="mapa-caja">
       <div id="mapa" role="application" aria-label="Mapa de las parcelas de la colección"></div>
