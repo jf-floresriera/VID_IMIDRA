@@ -163,19 +163,31 @@
     { id: "esri", nombre: "Satélite", capas: [esri] },
     { id: "osm", nombre: "Mapa", capas: [osm] },
   ];
-  const SUPER = [{ id: "catastro", nombre: "Catastro", capa: catastro, activa: false }];
+  const SUPER = [{ id: "acc", nombre: "Accesiones", capa: capaAcc, activa: true }, { id: "catastro", nombre: "Catastro", capa: catastro, activa: false }];
+  let controlCapas = null;
   let fondoActual = null, opacidadCapas = 0.85;
   const LEYENDAS = {
     ndvi: { titulo: "NDVI", min: "-0,1", max: "0,6", grad: "linear-gradient(90deg,#a50026,#f46d43,#fee08b,#d9ef8b,#66bd63,#006837)", nota: "rojo: suelo / poco vigor · verde: vigor alto" },
     relieve: { titulo: "Relieve (sombreado)", min: "", max: "", grad: "linear-gradient(90deg,#000,#fff)", nota: "luz desde el noroeste" },
   };
-  function elegirFondo(f) {
-    for (const x of FONDOS) for (const c of x.capas) if (!f.capas.includes(c) && mapa.hasLayer(c)) mapa.removeLayer(c);
-    f.capas.forEach((c) => { if (!mapa.hasLayer(c)) c.addTo(mapa); c.bringToBack && c.bringToBack(); });
-    f.capas.slice(1).forEach((c) => c.bringToFront && c.bringToFront());
+  function marcarFondo(f) {
     fondoActual = f;
     document.querySelectorAll("#barraFondos button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.id === f.id));
-    mapa.fire("baselayerchange");
+    f.capas.slice(1).forEach((c) => c.bringToFront && c.bringToFront());
+  }
+  function elegirFondo(f) {
+    for (const x of FONDOS) if (x !== f && x.grupo && mapa.hasLayer(x.grupo)) mapa.removeLayer(x.grupo);
+    for (const x of FONDOS) for (const c of x.capas) if (!f.capas.includes(c) && mapa.hasLayer(c)) mapa.removeLayer(c);
+    if (!mapa.hasLayer(f.grupo)) f.grupo.addTo(mapa);
+    f.capas.forEach((c) => { if (!mapa.hasLayer(c)) c.addTo(mapa); });
+    marcarFondo(f);
+    mapa.fire("baselayerchange", { layer: f.grupo, name: f.nombre, manual: true });
+  }
+  function marcarCapa(x) {
+    const b = document.querySelector(`#barraCapasExtra button[data-id="${x.id}"]`);
+    if (b) b.setAttribute("aria-pressed", x.activa);
+    if (x.activa && x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas);
+    pintarLeyendaCapas();
   }
   function pintarLeyendaCapas() {
     const activas = SUPER.filter((x) => x.activa && x.leyenda && LEYENDAS[x.leyenda]);
@@ -191,9 +203,9 @@
     bf.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => elegirFondo(FONDOS.find((f) => f.id === b.dataset.id))));
     bc.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
       const x = SUPER.find((y) => y.id === b.dataset.id);
-      x.activa = !x.activa; b.setAttribute("aria-pressed", x.activa);
-      if (x.activa) { x.capa.addTo(mapa); if (x.capa.setOpacity && x.leyenda) x.capa.setOpacity(opacidadCapas); } else mapa.removeLayer(x.capa);
-      pintarLeyendaCapas();
+      x.activa = !x.activa;
+      if (x.activa) x.capa.addTo(mapa); else mapa.removeLayer(x.capa);
+      marcarCapa(x);
     }));
     $("#opacidadCapas").addEventListener("input", (e) => {
       opacidadCapas = +e.target.value / 100;
@@ -201,6 +213,24 @@
       if (lidarCapa && lidarCapa.setOpacity) lidarCapa.setOpacity(opacidadCapas);
     });
     SUPER.forEach((x) => { if (x.activa && !mapa.hasLayer(x.capa)) x.capa.addTo(mapa); if (!x.activa && mapa.hasLayer(x.capa)) mapa.removeLayer(x.capa); if (x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas); });
+    FONDOS.forEach((f) => { f.grupo = L.layerGroup(); });
+    // selector de capas en la esquina del mapa, sincronizado con la barra
+    const bases = {}, sobre = {};
+    FONDOS.forEach((f) => (bases[f.nombre] = f.grupo));
+    SUPER.forEach((x) => (sobre[x.nombre] = x.capa));
+    controlCapas = L.control.layers(bases, sobre, { collapsed: true, position: "topright" }).addTo(mapa);
+    mapa.on("baselayerchange", (e) => {
+      if (e.manual) return;
+      const f = FONDOS.find((y) => y.grupo === e.layer);
+      if (!f) return;
+      for (const x of FONDOS) for (const c of x.capas) if (!f.capas.includes(c) && mapa.hasLayer(c)) mapa.removeLayer(c);
+      f.capas.forEach((c) => { if (!mapa.hasLayer(c)) c.addTo(mapa); });
+      marcarFondo(f);
+    });
+    mapa.on("overlayadd overlayremove", (e) => {
+      const x = SUPER.find((y) => y.capa === e.layer);
+      if (x) { x.activa = e.type === "overlayadd"; marcarCapa(x); }
+    });
     elegirFondo(FONDOS.find((f) => f.defecto) || FONDOS[0]);
     pintarLeyendaCapas();
   }
@@ -827,7 +857,7 @@
     mapa.on("click", (e) => leerValor(e.latlng));
   }
   async function mostrarLidar(c) {
-    if (lidarCapa) { mapa.removeLayer(lidarCapa); lidarCapa = null; }
+    if (lidarCapa) { mapa.removeLayer(lidarCapa); if (controlCapas) controlCapas.removeLayer(lidarCapa); lidarCapa = null; }
     lidarInfo = null; pintarLeyendaLidar();
     if (!c) return;
     $("#leyendaLidar").innerHTML = `<div class="ley-capa"><b>${esc(c.nombre)}</b><small>Cargando ${esc(c.mb || "")} MB…</small></div>`;
@@ -851,6 +881,7 @@
         pixelValuesToColorFn: (v) => (v[0] === nd || !Number.isFinite(v[0]) ? null : colorPaleta(pal, (v[0] / f - vmin) / (vmax - vmin))),
       });
       lidarCapa.addTo(mapa);
+      if (controlCapas) controlCapas.addOverlay(lidarCapa, "LiDAR: " + c.nombre);
       pintarLeyendaLidar();
     } catch (err) {
       console.error(err);
