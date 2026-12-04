@@ -203,3 +203,8 @@ table.meta.vuelos small{color:var(--g4)}
 .ley-barra{height:10px;border-radius:3px;grid-column:2}
 .ley-ext{grid-column:2;display:flex;justify-content:space-between;color:var(--g4)}
 .ley-capa small{grid-column:1/-1;color:var(--g4)}
+.bc-sel select{height:40px;min-width:260px;font-size:14px;font-weight:500}
+.bc-nota{font-size:12px;color:var(--g4)}
+.ley-lidar{grid-template-columns:auto 220px;max-width:640px}
+.ley-lidar .ley-ext{display:flex;justify-content:space-between}
+.ley-valor{font-size:13px!important;color:var(--txt)!important}

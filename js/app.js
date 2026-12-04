@@ -58,6 +58,7 @@
     layers: "Catastro", format: "image/png", transparent: true, maxZoom: 22, attribution: "© Catastro",
   });
   ortofoto.addTo(mapa);
+  mapa.createPane("capas").style.zIndex = 300;   // capas temáticas por encima de cualquier fondo
   const capaAcc = L.layerGroup().addTo(mapa);
   const marcaSel = L.circleMarker([0, 0], { radius: 12, color: "#000", weight: 3, fill: false, interactive: false });
   const control = L.control.layers(
@@ -131,6 +132,7 @@
     rellenarFiltros(); colorear(); aplicarFiltros(); cifras(); avisoPosiciones();
     await capasExtra();
     construirBarra();
+    iniciarLidar();
     iniciarComparacion(); iniciarEdicion();
     desdeHash();
   }
@@ -141,7 +143,7 @@
     try { lista = await cargarJSON("data/capas.json"); } catch { return; }
     for (const c of lista || []) {
       let capa = null;
-      const op = { opacity: c.opacidad ?? 1, maxZoom: 24, attribution: c.atribucion || "", ...(c.zoom_max ? { maxNativeZoom: c.zoom_max } : {}) };
+      const op = { opacity: c.opacidad ?? 1, maxZoom: 24, attribution: c.atribucion || "", ...(c.zoom_max ? { maxNativeZoom: c.zoom_max } : {}), ...(c.grupo === "capa" ? { pane: "capas" } : {}) };
       if (c.tipo === "xyz") capa = L.tileLayer(c.url, op);
       else if (c.tipo === "wms") capa = L.tileLayer.wms(c.url, { ...op, layers: c.capas, format: c.formato || "image/png", transparent: true });
       else if (c.tipo === "imagen" && c.bounds) capa = L.imageOverlay(c.url, c.bounds, op);
@@ -196,6 +198,7 @@
     $("#opacidadCapas").addEventListener("input", (e) => {
       opacidadCapas = +e.target.value / 100;
       SUPER.forEach((x) => { if (x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas); });
+      if (lidarCapa && lidarCapa.setOpacity) lidarCapa.setOpacity(opacidadCapas);
     });
     SUPER.forEach((x) => { if (x.activa && !mapa.hasLayer(x.capa)) x.capa.addTo(mapa); if (!x.activa && mapa.hasLayer(x.capa)) mapa.removeLayer(x.capa); if (x.leyenda && x.capa.setOpacity) x.capa.setOpacity(opacidadCapas); });
     elegirFondo(FONDOS.find((f) => f.defecto) || FONDOS[0]);
@@ -607,8 +610,17 @@
     const lineas = txt.split(/\r?\n/).filter((l) => l.trim());
     if (!lineas.length) return [];
     const sep = (lineas[0].match(/;/g) || []).length >= (lineas[0].match(/,/g) || []).length ? ";" : ",";
-    const cab = lineas[0].split(sep).map((c) => c.trim().toLowerCase());
-    return lineas.slice(1).map((l) => { const v = l.split(sep); const o = {}; cab.forEach((c, i) => (o[c] = (v[i] || "").trim())); return o; });
+    const partir = (l) => {   // respeta campos entre comillas que contienen el separador
+      const out = []; let cur = "", q = false;
+      for (let i = 0; i < l.length; i++) {
+        const ch = l[i];
+        if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+        else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ""; } else cur += ch;
+      }
+      out.push(cur); return out;
+    };
+    const cab = partir(lineas[0]).map((c) => c.trim().toLowerCase());
+    return lineas.slice(1).map((l) => { const v = partir(l); const o = {}; cab.forEach((c, i) => (o[c] = (v[i] || "").trim())); return o; });
   }
   const numero = (v) => { const n = parseFloat(String(v || "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
   function aplicarFila(r, p, manual) {
@@ -753,6 +765,119 @@
       if (!confirmar) { confirmar = true; ev.target.textContent = "Pulsa otra vez para confirmar"; setTimeout(() => { confirmar = false; ev.target.textContent = "Borrar mis cambios"; }, 4000); return; }
       EDIC = {}; HIST = []; guardarLocal(); location.reload();
     });
+  }
+
+  // ================================================================ capas LiDAR (GeoTIFF leído en el navegador)
+  // Lee lidar/productos/capas.csv y carga cada GeoTIFF solo cuando se elige.
+  const LIBS = [
+    "https://cdn.jsdelivr.net/npm/proj4@2.11.0/dist/proj4.js",
+    "https://cdn.jsdelivr.net/npm/georaster@1.6.0/dist/georaster.browser.bundle.min.js",
+    "https://cdn.jsdelivr.net/npm/georaster-layer-for-leaflet@3.10.0/dist/v3/webpack/bundle/georaster-layer-for-leaflet.min.js",
+  ];
+  let libsListas = null;
+  const cargarScript = (u) => new Promise((ok, mal) => { const s = document.createElement("script"); s.src = u; s.onload = ok; s.onerror = () => mal(new Error(u)); document.head.appendChild(s); });
+  function cargarLibs() {
+    if (!libsListas) libsListas = (async () => {
+      for (const u of LIBS) await cargarScript(u);
+      proj4.defs("EPSG:25830", "+proj=utm +zone=30 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+    })();
+    return libsListas;
+  }
+  const PALETAS_R = {
+    viridis: ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
+    ndvi: ["#a50026", "#f46d43", "#fee08b", "#d9ef8b", "#66bd63", "#006837"],
+    terreno: ["#2b83ba", "#abdda4", "#ffffbf", "#fdae61", "#a6611a"],
+    magma: ["#000004", "#51127c", "#b73779", "#fc8961", "#fcfdbf"],
+    divergente: ["#2166ac", "#92c5de", "#f7f7f7", "#f4a582", "#b2182b"],
+    gris: ["#111111", "#ffffff"],
+    verdes: ["#f7fcf5", "#c7e9c0", "#74c476", "#238b45", "#00441b"],
+    circular: ["#e41a1c", "#ff7f00", "#ffff33", "#4daf4a", "#377eb8", "#984ea3", "#e41a1c"],
+  };
+  function paletaDe(c) {
+    const a = c.archivo;
+    if (c.carpeta === "espectral") return a.startsWith("ndwi") ? "divergente" : a.startsWith("nir") ? "gris" : "ndvi";
+    if (a.startsWith("mdt")) return "terreno";
+    if (a.startsWith("sombreado") || a.startsWith("intensidad")) return "gris";
+    if (a.startsWith("orientacion")) return "circular";
+    if (a.startsWith("tpi")) return "divergente";
+    if (a.startsWith("pendiente") || a.startsWith("rugosidad")) return "magma";
+    if (a.startsWith("cobertura") || a.startsWith("estrato")) return "verdes";
+    return "viridis";
+  }
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  function colorPaleta(nombre, t) {
+    const p = PALETAS_R[nombre].map(hex), x = Math.min(Math.max(t, 0), 1) * (p.length - 1), i = Math.min(Math.floor(x), p.length - 2), f = x - i;
+    return `rgb(${p[i].map((v, k) => Math.round(v + (p[i + 1][k] - v) * f)).join(",")})`;
+  }
+  let lidarCapa = null, lidarInfo = null, CAPAS_LIDAR = [];
+  async function iniciarLidar() {
+    try {
+      const t = await (await fetch("lidar/productos/capas.csv", { cache: "no-cache" })).text();
+      CAPAS_LIDAR = parseCSV(t);
+    } catch { return; }
+    if (!CAPAS_LIDAR.length) return;
+    const GR = { terreno: "Terreno", superficie: "Superficie", espectral: "Índices espectrales", estructura: "Estructura de la vegetación (1 m)" };
+    const sel = $("#selLidar");
+    sel.innerHTML = '<option value="">— Ninguna —</option>' + Object.entries(GR).map(([g, t]) =>
+      `<optgroup label="${esc(t)}">${CAPAS_LIDAR.map((c, i) => c.carpeta === g ? `<option value="${i}">${esc(c.nombre)}</option>` : "").join("")}</optgroup>`).join("");
+    $("#bcLidar").hidden = false;
+    $("#lidarN").textContent = CAPAS_LIDAR.length;
+    sel.addEventListener("change", () => mostrarLidar(sel.value === "" ? null : CAPAS_LIDAR[+sel.value]));
+    mapa.on("mousemove", (e) => leerValor(e.latlng));
+    mapa.on("click", (e) => leerValor(e.latlng));
+  }
+  async function mostrarLidar(c) {
+    if (lidarCapa) { mapa.removeLayer(lidarCapa); lidarCapa = null; }
+    lidarInfo = null; pintarLeyendaLidar();
+    if (!c) return;
+    $("#leyendaLidar").innerHTML = `<div class="ley-capa"><b>${esc(c.nombre)}</b><small>Cargando ${esc(c.mb || "")} MB…</small></div>`;
+    try {
+      await cargarLibs();
+      const buf = await (await fetch(`lidar/productos/${c.carpeta}/${c.archivo}`)).arrayBuffer();
+      const gr = await parseGeoraster(buf);
+      if (gr.projection === 25830 || !gr.projection) gr.projection = 25830;
+      const f = parseFloat(String(c.factor).replace(",", ".")) || 1, nd = gr.noDataValue;
+      const vals = gr.values[0], muestra = [];
+      for (let r = 0; r < gr.height; r += 7) for (let k = 0; k < gr.width; k += 7) { const v = vals[r][k]; if (v !== nd && Number.isFinite(v)) muestra.push(v / f); }
+      muestra.sort((a, b) => a - b);
+      const q = (p) => muestra[Math.min(muestra.length - 1, Math.floor(p * muestra.length))];
+      const pal = paletaDe(c);
+      let vmin = q(0.02), vmax = q(0.98);
+      if (pal === "circular") { vmin = 0; vmax = 360; }
+      if (vmax <= vmin) vmax = vmin + 1;
+      lidarInfo = { c, gr, f, nd, vmin, vmax, pal, valor: null };
+      lidarCapa = new GeoRasterLayer({
+        georaster: gr, opacity: opacidadCapas, resolution: 256, pane: "capas",
+        pixelValuesToColorFn: (v) => (v[0] === nd || !Number.isFinite(v[0]) ? null : colorPaleta(pal, (v[0] / f - vmin) / (vmax - vmin))),
+      });
+      lidarCapa.addTo(mapa);
+      pintarLeyendaLidar();
+    } catch (err) {
+      console.error(err);
+      $("#leyendaLidar").innerHTML = `<div class="ley-capa"><b>${esc(c.nombre)}</b><small>No se pudo cargar la capa.</small></div>`;
+    }
+  }
+  const fmtV = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(".", ",");
+  function pintarLeyendaLidar() {
+    const caja = $("#leyendaLidar");
+    if (!lidarInfo) { caja.innerHTML = ""; return; }
+    const { c, vmin, vmax, pal, valor } = lidarInfo;
+    caja.innerHTML = `<div class="ley-capa ley-lidar"><b>${esc(c.nombre)}</b><span class="ley-barra" style="background:linear-gradient(90deg,${PALETAS_R[pal].join(",")})"></span>
+      <span class="ley-ext"><span>${fmtV(vmin)}</span><span>${esc(c.unidades)}</span><span>${fmtV(vmax)}</span></span>
+      <small>${esc(c.descripcion)} · resolución ${esc(c.resolucion_m)} m</small>
+      <small class="ley-valor">${valor == null ? "Pasa el ratón o pincha en el mapa para ver el valor" : "Valor en el punto: <b>" + esc(valor) + "</b>"}</small></div>`;
+  }
+  function leerValor(ll) {
+    if (!lidarInfo || typeof proj4 !== "function") return;
+    const { gr, f, nd, c } = lidarInfo;
+    const [x, y] = proj4("EPSG:4326", "EPSG:25830", [ll.lng, ll.lat]);
+    const k = Math.floor((x - gr.xmin) / gr.pixelWidth), r = Math.floor((gr.ymax - y) / gr.pixelHeight);
+    let txt = "fuera de la capa";
+    if (r >= 0 && r < gr.height && k >= 0 && k < gr.width) {
+      const v = gr.values[0][r][k];
+      txt = v === nd || !Number.isFinite(v) ? "sin dato" : `${fmtV(v / f)} ${c.unidades.split(" ")[0]}`;
+    }
+    if (txt !== lidarInfo.valor) { lidarInfo.valor = txt; const e = document.querySelector(".ley-valor"); if (e) e.innerHTML = "Valor en el punto: <b>" + esc(txt) + "</b>"; }
   }
 
   iniciar().catch((err) => {
