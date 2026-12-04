@@ -1,17 +1,13 @@
-Procesado: 04/12/2026 15:26
+Procesado: 04/12/2026 15:48
 Ficheros:
   PNOA_2024_MAD_474-4486_H30_NPC02.LAZ
-  PNOA_2024_MAD_474-4486_H30_NPC02.copc.laz
   PNOA_2024_MAD_474-4487_H30_NPC02.LAZ
-  PNOA_2024_MAD_474-4487_H30_NPC02.copc.laz
   PNOA_2024_MAD_475-4486_H30_NPC02.LAZ
-  PNOA_2024_MAD_475-4486_H30_NPC02.copc.laz
   PNOA_2024_MAD_475-4487_H30_NPC02.LAZ
-  PNOA_2024_MAD_475-4487_H30_NPC02.copc.laz
-Puntos usados (sin ruido): 68,360,948
-Puntos por clase LAS: 1: 42,818, 2: 40,056,618, 3: 1,764,398, 4: 2,453,986, 5: 8,023,696, 6: 1,970,874, 9: 56,274, 12: 13,770,352, 14: 16,030, 15: 6,224, 17: 39,042, 64: 139,498, 65: 10,738, 67: 9,694, 70: 706
+Puntos usados (sin ruido): 34,180,474
+Puntos por clase LAS: 1: 21,409, 2: 20,028,309, 3: 882,199, 4: 1,226,993, 5: 4,011,848, 6: 985,437, 9: 28,137, 12: 6,885,176, 14: 8,015, 15: 3,112, 17: 19,521, 64: 69,749, 65: 5,369, 67: 4,847, 70: 353
 Extensión (EPSG:25830): 474000.0, 4485000.0, 476000.0, 4487000.0
-Resolución: 0.5 m · rejilla 4000 x 4000
-Densidad media: 17.1 puntos/m2
-NDVI: sí, a partir de las bandas NIR y rojo de cada punto
-Fuente: LiDAR-PNOA-cob3 2022-2025 CC-BY 4.0 scne.es (obra derivada)
+Densidad media: 8.5 puntos/m2
+Bandas de color: RGB sí, infrarrojo sí
+Capas generadas: 34 · 76.3 MB
+Fuente: Obra derivada de LiDAR-PNOA-cob3 2022-2025 CC-BY 4.0 scne.es

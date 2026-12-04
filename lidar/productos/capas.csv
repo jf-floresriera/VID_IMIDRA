@@ -1,0 +1,35 @@
+﻿carpeta;archivo;nombre;unidades;factor;resolucion_m;descripcion;MB
+terreno;mdt.tif;MDT;m;1;0.5;Modelo digital del terreno (puntos de suelo, clase 2);5.71
+terreno;pendiente.tif;Pendiente;grados;10;0.5;Pendiente del terreno;4.44
+terreno;orientacion.tif;Orientación;grados desde el norte;1;0.5;Orientación de la ladera (0 = norte, 90 = este);5.81
+terreno;sombreado.tif;Sombreado;1-255;1;0.5;Sombreado del relieve (luz del noroeste a 45°);3.26
+terreno;tpi_10m.tif;TPI;m;100;0.5;Índice de posición topográfica: MDT menos la media en 10 m (positivo = loma, negativo = vaguada);2.32
+terreno;rugosidad.tif;Rugosidad;m;100;0.5;Rugosidad: desviación típica del MDT en 3 x 3 celdas;1.47
+superficie;altura_vegetacion.tif;Altura de la vegetación;m;100;0.5;"Altura sobre el suelo (MDS - MDT); en viña, altura de la espaldera/copa";3.47
+superficie;densidad_puntos.tif;Densidad;puntos/m²;10;0.5;Densidad de puntos LiDAR;1.76
+superficie;intensidad.tif;Intensidad;0-65535 (guardado / 0,1);0.1;0.5;Intensidad media del retorno láser;6.78
+espectral;ndvi.tif;NDVI;adimensional;100;0.5;NDVI = (NIR - R) / (NIR + R). Vigor y biomasa verde;3.93
+espectral;gndvi.tif;GNDVI;adimensional;100;0.5;GNDVI = (NIR - G) / (NIR + G). Más sensible a la clorofila;3.9
+espectral;savi.tif;SAVI;adimensional;100;0.5;SAVI = 1,5 (NIR - R) / (NIR + R + 0,5). Corrige el efecto del suelo de las calles;3.92
+espectral;msavi2.tif;MSAVI2;adimensional;100;0.5;MSAVI2. Ajuste automático al suelo;3.93
+espectral;evi2.tif;EVI2;adimensional;100;0.5;EVI2 = 2,5 (NIR - R) / (NIR + 2,4 R + 1). No se satura con mucha vegetación;3.94
+espectral;ndwi.tif;NDWI;adimensional;100;0.5;NDWI (McFeeters) = (G - NIR) / (G + NIR). Agua superficial y humedad;3.9
+espectral;nir.tif;NIR;adimensional;100;0.5;Reflectancia infrarroja media (0-1);3.68
+espectral;vari.tif;VARI;adimensional;100;0.5;VARI = (G - R) / (G + R - B). Fracción verde con solo RGB;3.51
+espectral;exg.tif;EXG;adimensional;100;0.5;ExG = 2g - r - b (coordenadas cromáticas). Exceso de verde;2.88
+espectral;gli.tif;GLI;adimensional;100;0.5;GLI = (2G - R - B) / (2G + R + B). Índice de hoja verde;2.55
+espectral;ndvi_copa.tif;NDVI de la copa;adimensional;100;0.5;NDVI solo de los puntos a más de 0.3 m del suelo: vigor de la copa sin mezcla con el suelo de las calles;0.86
+estructura;altura_media.tif;Altura media;m;100;1.0;Altura de la vegetación (media) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_desv.tif;Altura desv;m;100;1.0;Altura de la vegetación (desv) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.32
+estructura;altura_p25.tif;Altura p25;m;100;1.0;Altura de la vegetación (p25) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_p50.tif;Altura p50;m;100;1.0;Altura de la vegetación (p50) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_p75.tif;Altura p75;m;100;1.0;Altura de la vegetación (p75) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_p90.tif;Altura p90;m;100;1.0;Altura de la vegetación (p90) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_p95.tif;Altura p95;m;100;1.0;Altura de la vegetación (p95) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;altura_max.tif;Altura max;m;100;1.0;Altura de la vegetación (max) de los puntos a más de 0.3 m, en celdas de 1.0 m;0.38
+estructura;cobertura.tif;Cobertura;fracción 0-1;100;1.0;Cobertura de copa: fracción de primeros retornos a más de 0.3 m;0.22
+estructura;estrato_0_3_1m.tif;Estrato 0_3_1m;fracción 0-1;100;1.0;Fracción de puntos en el estrato 0 3 1m;0.08
+estructura;estrato_1_2m.tif;Estrato 1_2m;fracción 0-1;100;1.0;Fracción de puntos en el estrato 1 2m;0.1
+estructura;estrato_2_5m.tif;Estrato 2_5m;fracción 0-1;100;1.0;Fracción de puntos en el estrato 2 5m;0.16
+estructura;estrato_mas_5m.tif;Estrato mas_5m;fracción 0-1;100;1.0;Fracción de puntos en el estrato más de 5m;0.14
+estructura;puntos_por_m2.tif;Densidad 1 m;puntos/m²;10;1.0;Densidad de puntos (sin ruido) en celdas de 1 m;0.56
