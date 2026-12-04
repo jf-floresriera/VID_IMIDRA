@@ -54,7 +54,7 @@ Si el IMIDRA os da el plano con fila/cepa o GPS, basta con rellenar ese mismo CS
 
 **Consejo práctico.** Con 3.517 accesiones, colocar una a una lleva tiempo. Si tenéis la fila y la cepa de cada accesión, basta con mapear el principio y el final de cada fila: el resto se puede calcular repartiendo las cepas a lo largo de la fila. Es una mejora fácil de añadir.
 
-## 3. Comparar ortofotos
+## 3. Comparar ortofotos_ disponibles
 
 En **Comparar ortofotos**, activa la cortinilla:
 
