@@ -76,11 +76,27 @@ La nueva imagen aparecerá en el botón de capas y en el desplegable de la corti
 
 El mismo procedimiento sirve para un **ortomosaico de dron** (RGB, NDVI, etc.).
 
-## 4. Datos espectrales por accesión
+## 4. Ortofoto propia y detección de filas de vid
+
+- `ortofotos/fuente/` guarda los GeoTIFF recortados a la finca (por ahora, PNOA máxima actualidad, hoja 0535-4, julio de 2024, 25 cm).
+- `teselas/pnoa_ma_2024/` son las teselas que usa el visor. Se generan con:
+  ```bash
+  python tools/teselas.py ortofotos/fuente/ORTOFOTO.tif teselas/NOMBRE 15 19
+  ```
+  y se declaran en `data/capas.json`, con sus metadatos, para que aparezcan en el botón de capas y en la cortinilla.
+- `tools/filas_vid.py` detecta las filas de vid dentro de los bloques de viña (`data/bloques_vid.geojson`) y guarda puntos sobre ellas en `data/filas_detectadas.json`. Después, `tools/preparar_datos.py` reparte ahí las accesiones que aún no tienen posición real:
+  ```bash
+  pip install rasterio scipy scikit-image pyproj pillow
+  python tools/filas_vid.py ortofotos/fuente/ORTOFOTO.tif
+  python tools/preparar_datos.py
+  ```
+  Conviene usar la ortofoto en la que las cepas se distingan mejor (más vigor, verano).
+
+## 5. Datos espectrales por accesión
 
 Rellena `data/espectral_plantilla.csv` (`codigo;fecha;sensor;NDVI;NDRE;…`), guárdalo como `data/espectral.csv` y ejecuta `python tools/preparar_datos.py`. Cualquier columna aparece en la pestaña **Teledetección** de la ficha.
 
-## 5. Seguir mejorando la herramienta
+## 6. Seguir mejorando la herramienta
 
 Para cambios frecuentes es más cómodo trabajar con copia local:
 

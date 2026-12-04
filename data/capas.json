@@ -1,0 +1,24 @@
+[
+  {
+    "nombre": "Ortofoto PNOA 2024 recortada (25 cm)",
+    "tipo": "xyz",
+    "url": "teselas/pnoa_ma_2024/{z}/{x}/{y}.webp",
+    "zoom_max": 19,
+    "comparar": true,
+    "opacidad": 1,
+    "visible": true,
+    "atribucion": "PNOA máxima actualidad © IGN–CNIG (CC BY 4.0)",
+    "metadatos": {
+      "Producto": "Ortofoto PNOA Máxima Actualidad, hoja MTN25 0535-4 (Algete), recortada a las parcelas 5 y 15",
+      "Archivo original": "PNOA_MA_OF_ETRS89_HU30_H25_0535_4.TIF (Centro de Descargas del CNIG)",
+      "Vuelo": "PNOA_2024_CLM_N (sobre las parcelas; fecha de mosaico 2024-07)",
+      "Plataforma / sensor": "Avión con cámara fotogramétrica digital (vuelo PNOA)",
+      "Resolución": "0,25 m/píxel (ortofoto); 0,35 m/píxel el vuelo",
+      "Sistema de referencia": "ETRS89 / UTM 30N (EPSG:25830)",
+      "Bandas": "RGB, 8 bits",
+      "Extensión del recorte (UTM)": "474750–475725 E, 4485780–4486520 N",
+      "Tamaño del recorte": "3900 × 2960 píxeles",
+      "Licencia": "CC BY 4.0 · PNOA © IGN"
+    }
+  }
+]

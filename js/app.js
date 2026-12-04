@@ -108,6 +108,13 @@
     capaParc.bringToBack();
     control.addOverlay(capaParc, "Parcelas de la colección");
     mapa.fitBounds(capaParc.getBounds(), { padding: [20, 20] });
+    try {
+      const bloques = await cargarJSON("data/bloques_vid.geojson");
+      const capaBloq = L.geoJSON(bloques, {
+        style: () => ({ color: "#ffffff", weight: 2, fill: false, dashArray: "2 4", interactive: false }),
+      });
+      control.addOverlay(capaBloq, "Bloques de viña detectados");
+    } catch { /* sin bloques */ }
 
     // marcadores
     const r0 = radio();
@@ -131,7 +138,7 @@
     try { lista = await cargarJSON("data/capas.json"); } catch { return; }
     for (const c of lista || []) {
       let capa = null;
-      const op = { opacity: c.opacidad ?? 1, maxZoom: 24, attribution: c.atribucion || "" };
+      const op = { opacity: c.opacidad ?? 1, maxZoom: 24, attribution: c.atribucion || "", ...(c.zoom_max ? { maxNativeZoom: c.zoom_max } : {}) };
       if (c.tipo === "xyz") capa = L.tileLayer(c.url, op);
       else if (c.tipo === "wms") capa = L.tileLayer.wms(c.url, { ...op, layers: c.capas, format: c.formato || "image/png", transparent: true });
       else if (c.tipo === "imagen" && c.bounds) capa = L.imageOverlay(c.url, c.bounds, op);
@@ -162,7 +169,7 @@
     const a = $("#aviso");
     if (!prov) { a.hidden = true; return; }
     a.hidden = false;
-    a.innerHTML = `<button type="button" aria-label="Cerrar aviso">×</button><b>Posiciones provisionales.</b> ${fmt(prov)} accesiones aún no tienen su posición real: se muestran repartidas dentro de la parcela que les corresponde por su uso. Puedes situarlas con el <b>mapeo manual</b> del panel o subiendo <code>data/posiciones.csv</code>.`;
+    a.innerHTML = `<button type="button" aria-label="Cerrar aviso">×</button><b>Posiciones provisionales.</b> ${fmt(prov)} accesiones aún no tienen su posición real: se muestran repartidas sobre las filas de vid detectadas en la ortofoto, dentro de la parcela que les corresponde por su uso. Puedes situarlas con el <b>mapeo manual</b> del panel o subiendo <code>data/posiciones.csv</code>.`;
     a.querySelector("button").onclick = () => (a.hidden = true);
   }
 

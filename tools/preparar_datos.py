@@ -8,6 +8,9 @@ Entrada:
                                codigo;lat;lon            -> coordenadas GPS (WGS84)
                                codigo;parcela;fila;cepa  -> se guarda para la ficha
                              Puede tener ambas cosas a la vez.
+  data/filas_detectadas.json (OPCIONAL) puntos sobre las filas de vid detectadas en la
+                             ortofoto con tools/filas_vid.py; las posiciones provisionales
+                             se reparten sobre ellos en vez de en rejilla.
   data/espectral.csv         (OPCIONAL) índices por accesión: codigo;NDVI;NDRE;...
                              Cualquier columna extra aparece en la ficha
                              en la sección "Teledetección".
@@ -193,11 +196,24 @@ def main():
         f["_cat"] = categoria(f)
         por_parcela.setdefault(f["_parcela"], []).append(f)
 
+    # Si existen filas de vid detectadas en la ortofoto (tools/filas_vid.py), las
+    # posiciones provisionales se reparten sobre ellas; si no, en rejilla por parcela.
+    filas_vid = {}
+    ruta_filas = os.path.join(DATA, "filas_detectadas.json")
+    if os.path.exists(ruta_filas):
+        filas_vid = json.load(open(ruta_filas, encoding="utf-8")).get("puntos", {})
+
     for pid, lista in por_parcela.items():
         # Orden: categoría y luego código, para que cada grupo quede junto en el mapa
         lista.sort(key=lambda r: (r["_cat"], r["Nº Accesión"]))
-        pts, paso = rejilla(geom[pid], len(lista))
-        print(f"{pid}: {len(lista)} accesiones, separación provisional ~{paso:.1f} m")
+        if len(filas_vid.get(pid, [])) >= len(lista):
+            cand = filas_vid[pid]
+            idx = [round(i * (len(cand) - 1) / max(len(lista) - 1, 1)) for i in range(len(lista))]
+            pts = [tuple(cand[i]) for i in idx]
+            print(f"{pid}: {len(lista)} accesiones repartidas sobre {len(cand)} puntos de filas de vid detectadas")
+        else:
+            pts, paso = rejilla(geom[pid], len(lista))
+            print(f"{pid}: {len(lista)} accesiones, rejilla provisional ~{paso:.1f} m")
         for f, (lat, lon) in zip(lista, pts):
             f["_lat"], f["_lon"], f["_real"] = lat, lon, 0
 
